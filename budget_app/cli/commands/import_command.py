@@ -1,0 +1,28 @@
+"""CSV 가져오기 명령어"""
+from typing import Optional
+from .base_command import BaseCommand
+from ...decorators import handle_exceptions
+
+
+class ImportCommand(BaseCommand):
+    """거래 가져오기 (CSV 파일)"""
+
+    @handle_exceptions
+    def execute(self, **kwargs) -> int:
+        """거래 가져오기 (CSV 파일)"""
+        try:
+            # -from <csv파일> 옵션 (필수)
+            from_path = kwargs.get('from')
+            if not from_path:
+                print("[오류] -from <csv파일> 옵션이 필수입니다.")
+                return 1
+
+            # Service 계층에서 CSV 파일 가져오기
+            imported, skipped = self.service.import_transactions(from_path)
+
+            # 처리 결과 출력 (imported: 새로 추가, skipped: 중복/오류로 건너뜀)
+            print(f"[완료] {from_path} (imported={imported}, skipped={skipped})")
+            return 0
+        except Exception as e:
+            print(f"[오류] {str(e)}")
+            return 1
