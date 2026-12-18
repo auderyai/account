@@ -31,16 +31,16 @@ Python 표준 라이브러리만을 사용한 하이브리드 가계부 애플�
 
 | # | 기능명 | 설명 | 입력 | 출력 | 코드 위치 |
 |---|--------|------|------|------|----------|
-| **1** | **add** | 대화형 단계별 입력으로 새 거래 추가 | 날짜(년/월/일), 타입, 카테고리, 금액, 메모, 태그 | 거래 ID (`TX-000001`) + 예산 경고 | `cli/cli_handler.py:cmd_add()` (line 75-244) |
-| **2** | **list** | 모든 거래를 최신순으로 조회 | `-limit N` (기본: 10) | 거래 테이블 (ID, 날짜, 타입, 카테고리, 금액) | `cli/cli_handler.py:cmd_list()` (line 255-275) |
-| **3** | **search** | 다양한 조건으로 거래 필터링 | `-from DATE`, `-to DATE`, `-category`, `-type`, `-q`, `-tag` | 조건 맞는 거래 목록 (최신순) | `cli/cli_handler.py:cmd_search()` (line 277-320) |
-| **4** | **summary** | 월별 수입/지출/잔액 및 카테고리 TOP N | `-month YYYY-MM` (필수), `-top N` (기본: 5) | 총수입/총지출/잔액 + 카테고리별 지출 TOP N | `cli/cli_handler.py:cmd_summary()` (line 322-357) |
-| **5** | **budget** | 월별 예산 설정 및 조회 | `budget set -month YYYY-MM -amount 금액` | 저장 완료 메시지 | `cli/cli_handler.py:cmd_budget()` (line 359-377) |
-| **6** | **category** | 카테고리 추가/조회/삭제 | `category add/list/remove` | 카테고리 목록 또는 성공 메시지 | `cli/cli_handler.py:cmd_category()` (line 379-404) |
-| **7** | **update** | ID 기반 거래 필드 수정 | `-id TX-ID -field value` (옵션) | 수정 완료/실패 메시지 | `cli/cli_handler.py:cmd_update()` (line 406-450) |
-| **8** | **delete** | ID 기반 거래 삭제 | `-id TX-ID` (필수) | 삭제 완료/실패 메시지 | `cli/cli_handler.py:cmd_delete()` (line 452-469) |
-| **9** | **import** | CSV 파일에서 거래 대량 가져오기 | `-from CSV_파일` (필수) | 처리 건수 (`imported=10, skipped=2`) | `cli/cli_handler.py:cmd_import()` (line 471-484) |
-| **10** | **export** | 거래를 CSV 파일로 저장 | `-out CSV_파일 -month YYYY-MM` 또는 `-from DATE -to DATE` | 내보내기 완료 + 건수 | `cli/cli_handler.py:cmd_export()` (line 486-503) |
+| **1** | **add** | 대화형 단계별 입력으로 새 거래 추가 | 날짜(년/월/일), 타입, 카테고리, 금액, 메모, 태그 | 거래 ID (`TX-000001`) + 예산 경고 | `cli/commands/add_command.py:AddCommand.execute()` |
+| **2** | **list** | 모든 거래를 최신순으로 조회 | `-limit N` (기본: 10) | 거래 테이블 (ID, 날짜, 타입, 카테고리, 금액) | `cli/commands/list_command.py:ListCommand.execute()` |
+| **3** | **search** | 다양한 조건으로 거래 필터링 | `-from DATE`, `-to DATE`, `-category`, `-type`, `-q`, `-tag` | 조건 맞는 거래 목록 (최신순) | `cli/commands/search_command.py:SearchCommand.execute()` |
+| **4** | **summary** | 월별 수입/지출/잔액 및 카테고리 TOP N | `-month YYYY-MM` (필수), `-top N` (기본: 5) | 총수입/총지출/잔액 + 카테고리별 지출 TOP N | `cli/commands/summary_command.py:SummaryCommand.execute()` |
+| **5** | **budget** | 월별 예산 설정 및 조회 | `budget set -month YYYY-MM -amount 금액` | 저장 완료 메시지 | `cli/commands/budget_command.py:BudgetCommand.execute()` |
+| **6** | **category** | 카테고리 추가/조회/삭제 | `category add/list/remove` | 카테고리 목록 또는 성공 메시지 | `cli/commands/category_command.py:CategoryCommand.execute()` |
+| **7** | **update** | ID 기반 거래 필드 수정 | `-id TX-ID -field value` (옵션) | 수정 완료/실패 메시지 | `cli/commands/update_command.py:UpdateCommand.execute()` |
+| **8** | **delete** | ID 기반 거래 삭제 | `-id TX-ID` (필수) | 삭제 완료/실패 메시지 | `cli/commands/delete_command.py:DeleteCommand.execute()` |
+| **9** | **import** | CSV 파일에서 거래 대량 가져오기 | `-from CSV_파일` (필수) | 처리 건수 (`imported=10, skipped=2`) | `cli/commands/import_command.py:ImportCommand.execute()` |
+| **10** | **export** | 거래를 CSV 파일로 저장 | `-out CSV_파일 -month YYYY-MM` 또는 `-from DATE -to DATE` | 내보내기 완료 + 건수 | `cli/commands/export_command.py:ExportCommand.execute()` |
 
 ---
 
@@ -113,7 +113,7 @@ python -m budget_app
 
 ## 📊 10가지 기능 상세 설명
 
-### 1️⃣ add (거래 추가) - `cli/cli_handler.py:cmd_add()`
+### 1️⃣ add (거래 추가) - `cli/commands/add_command.py`
 
 **기능**: 대화형 입력으로 새 거래 추가
 - 날짜: 연(YYYY), 월(MM), 일(DD) 각각 입력 (단계별 검증)
@@ -125,7 +125,7 @@ python -m budget_app
 - **출력**: 거래 ID + 예산 초과 경고 (if any)
 - **검증**: 잔액 부족 시 거래 거부
 
-**실제 코드 구현** (`cli/cli_handler.py:75-244`):
+**실제 코드 구현** (`cli/commands/add_command.py`):
 ```python
 def cmd_add(self) -> int:
     """거래 추가 (대화형, 단계별 검증)"""
@@ -288,14 +288,14 @@ $ python -m budget_app add
 
 ---
 
-### 2️⃣ list (거래 목록) - `cli/cli_handler.py:cmd_list()`
+### 2️⃣ list (거래 목록) - `cli/commands/list_command.py`
 
 **기능**: 최신순 거래 목록 조회 (스트리밍 처리)
 - 옵션: `-limit N` (기본값: 10)
 - 스트리밍 처리: `service.get_transactions()` → `repo.stream_transactions()` (메모리 효율)
 - **출력**: 테이블 형식 (ID, 날짜, 타입, 카테고리, 금액, 메모, 태그)
 
-**실제 코드 구현** (`cli/cli_handler.py:255-275`):
+**실제 코드 구현** (`cli/commands/list_command.py`):
 ```python
 def cmd_list(self, parser) -> int:
     """거래 목록 조회 (스트리밍 처리로 메모리 효율)"""
@@ -374,7 +374,7 @@ transactions = list(generator)  # 필요한 10개만 메모리에 로드
 
 ---
 
-### 3️⃣ search (거래 검색) - `cli/cli_handler.py:cmd_search()`
+### 3️⃣ search (거래 검색) - `cli/commands/search_command.py`
 
 **기능**: 다양한 조건으로 거래 필터링 (AND 조건)
 - 옵션들:
@@ -386,7 +386,7 @@ transactions = list(generator)  # 필요한 10개만 메모리에 로드
 - **조합 검색**: 모든 조건 AND로 결합 (SQL WHERE절)
 - **출력**: 조건 맞는 거래 목록 (최신순)
 
-**실제 코드 구현** (`cli/cli_handler.py:277-320`):
+**실제 코드 구현** (`cli/commands/search_command.py`):
 ```python
 def cmd_search(self, parser) -> int:
     """거래 검색 (다양한 조건으로 필터링)"""
@@ -608,7 +608,7 @@ $ python -m budget_app summary -month 2024-01 -top 3
 
 ---
 
-### 5️⃣ budget (예산 설정) - `cli/cli_handler.py:cmd_budget()`
+### 5️⃣ budget (예산 설정) - `cli/commands/budget_command.py`
 
 **기능**: 월별 예산 설정
 - 명령어: `budget set -month YYYY-MM -amount 금액`
@@ -616,7 +616,7 @@ $ python -m budget_app summary -month 2024-01 -top 3
 - **출력**: 저장 완료 메시지
 - **연계**: `summary` 명령에서 예산 사용률/초과 경고 표시
 
-**실제 코드 구현** (`cli/cli_handler.py:359-377`):
+**실제 코드 구현** (`cli/commands/budget_command.py`):
 ```python
 def cmd_budget(self, parser) -> int:
     """예산 설정 (월별 예산액 저장)"""
@@ -660,7 +660,7 @@ $ python -m budget_app budget set -month 2024-01 -amount 500000
 
 ---
 
-### 6️⃣ category (카테고리 관리) - `cli/cli_handler.py:cmd_category()`
+### 6️⃣ category (카테고리 관리) - `cli/commands/category_command.py`
 
 **기능**: 카테고리 추가/조회/삭제
 - 명령어 (3가지):
@@ -669,7 +669,7 @@ $ python -m budget_app budget set -month 2024-01 -amount 500000
   3. `category remove`: 카테고리 삭제 (사용 중 불가)
 - **출력**: 카테고리 목록 또는 성공/실패 메시지
 
-**실제 코드 구현** (`cli/cli_handler.py:379-404`):
+**실제 코드 구현** (`cli/commands/category_command.py`):
 ```python
 def cmd_category(self, parser) -> int:
     """카테고리 관리 (add/list/remove)"""
@@ -735,7 +735,7 @@ $ python -m budget_app category remove
 
 ---
 
-### 7️⃣ update (거래 수정) - `cli/cli_handler.py:cmd_update()`
+### 7️⃣ update (거래 수정) - `cli/commands/update_command.py`
 
 **기능**: ID 기반 거래 필드 수정 (옵션 방식)
 - 필수 옵션: `-id TX-ID`
@@ -743,7 +743,7 @@ $ python -m budget_app category remove
 - **약자 변환**: 카테고리/타입 약자 자동 변환
 - **출력**: 수정 완료/실패 메시지
 
-**실제 코드 구현** (`cli/cli_handler.py:406-450`):
+**실제 코드 구현** (`cli/commands/update_command.py`):
 ```python
 def cmd_update(self, parser) -> int:
     """거래 수정 (옵션 기반)"""
@@ -823,13 +823,13 @@ $ python -m budget_app update -id TX-999999 -amount 100
 
 ---
 
-### 8️⃣ delete (거래 삭제) - `cli/cli_handler.py:cmd_delete()`
+### 8️⃣ delete (거래 삭제) - `cli/commands/delete_command.py`
 
 **기능**: ID 기반 거래 삭제
 - 필수 옵션: `-id TX-ID`
 - **출력**: 삭제 완료/실패 메시지
 
-**실제 코드 구현** (`cli/cli_handler.py:452-469`):
+**실제 코드 구현** (`cli/commands/delete_command.py`):
 ```python
 def cmd_delete(self, parser) -> int:
     """거래 삭제"""
@@ -870,7 +870,7 @@ $ python -m budget_app delete -id TX-999999
 
 ---
 
-### 9️⃣ import (CSV 가져오기) - `cli/cli_handler.py:cmd_import()`
+### 9️⃣ import (CSV 가져오기) - `cli/commands/import_command.py`
 
 **기능**: CSV 파일에서 거래 대량 가져오기
 - 필수 옵션: `-from CSV_파일`
@@ -878,7 +878,7 @@ $ python -m budget_app delete -id TX-999999
 - **중복 방지**: 기존 ID는 자동으로 스킵
 - **출력**: 처리 건수 (imported, skipped)
 
-**실제 코드 구현** (`cli/cli_handler.py:471-484`):
+**실제 코드 구현** (`cli/commands/import_command.py`):
 ```python
 def cmd_import(self, parser) -> int:
     """거래 가져오기 (CSV 파일)"""
@@ -922,7 +922,7 @@ $ python -m budget_app import -from input.csv
 
 ---
 
-### 🔟 export (CSV 내보내기) - `cli/cli_handler.py:cmd_export()`
+### 🔟 export (CSV 내보내기) - `cli/commands/export_command.py`
 
 **기능**: 거래를 CSV 파일로 저장
 - 필수 옵션: `-out CSV_파일`
@@ -931,7 +931,7 @@ $ python -m budget_app import -from input.csv
   - `-from DATE -to DATE`: 기간별 내보내기
 - **출력**: 내보내기 완료 + 건수
 
-**실제 코드 구현** (`cli/cli_handler.py:486-503`):
+**실제 코드 구현** (`cli/commands/export_command.py`):
 ```python
 def cmd_export(self, parser) -> int:
     """거래 내보내기 (CSV 파일)"""
