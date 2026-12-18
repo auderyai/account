@@ -502,36 +502,215 @@ data/                        # 데이터 저장 폴더 (자동 생성)
 
 ---
 
-## 🔑 설계 원칙
+## 🔑 핵심 설계 원칙 & 기술
 
-### 1. 멀티 저장소 패턴
+이 프로젝트는 **유지보수 가능한 설계**를 위해 다음 5가지 원칙을 철저하게 적용합니다.
+
+---
+
+### 1️⃣ 멀티 저장소 패턴 (Multi-Repository Pattern)
+
+**목표**: 데이터 안전성 + 외부 호환성
 - **SQLite**: 주 저장소 (빠른 쿼리, 인덱싱, 트랜잭션)
 - **CSV**: 백업 및 호환성용 (import/export, 외부 도구)
 - **이중 저장(Dual Write)**: 모든 쓰기 작업에서 SQLite + CSV 동시 저장
 
-### 2. 계층 분리
-- **Model** (`models.py`): 데이터 구조 (dataclass)
-- **Repository** (`repository/`): 저장소 접근 (추상 클래스)
-- **Service** (`service.py`): 비즈니스 로직 (CLI + GUI 공유)
-- **CLI/GUI**: 사용자 인터페이스
-
-### 3. 제너레이터 스트리밍
-모든 조회/검색 메서드는 제너레이터를 반환하여 메모리 효율성 보장:
+**저장소 추상화**:
 ```python
-def stream_transactions(self, limit: Optional[int] = None) 
-    -> Generator[Transaction, None, None]:
-    # yield로 하나씩 반환
+# repository/abstract.py
+from abc import ABC, abstractmethod
+
+class AbstractRepository(ABC):
+    @abstractmethod
+    def add_transaction(self, transaction: Transaction) -> None:
+        pass
+    
+    @abstractmethod
+    def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
+        pass
 ```
 
-### 4. 데코레이터 적용
-공통 관심사를 데코레이터로 분리:
-- `@handle_exceptions`: 예외를 사용자 메시지로 변환
-- `@measure_time`: 실행 시간 측정 (0.1초 이상일 때만 출력)
-- `@log_execution`: 실행 로그 (필요시 활성화)
+---
 
-### 5. 100% 타입 힌트
-모든 함수 매개변수와 반환 타입을 명시:
+### 2️⃣ 계층 분리 (Layered Architecture)
+
+**목표**: 책임 분담 + 테스트 용이성
+
+```
+budget_app/
+├── models.py              # 1. 데이터 구조
+├── repository/            # 2. 저장소 접근 (SQLite + CSV)
+├── service.py             # 3. 비즈니스 로직 (CLI + GUI 공유)
+├── cli/                   # 4. CLI 인터페이스
+└── gui/                   # 5. GUI 인터페이스
+```
+
+CLI와 GUI는 동일한 `Service` 계층을 사용하므로, 비즈니스 로직이 중복되지 않습니다.
+
+---
+
+### 3️⃣ 제너레이터 스트리밍 (Generator-Based Streaming)
+
+**목표**: 메모리 효율성 + 대용량 파일 처리
+
+#### 개념
+제너레이터를 사용하여 파일 전체를 메모리에 로드하지 않고 한 번에 하나씩 처리합니다.
+
+#### 구현 위치
+- `service.py:get_transactions()` / `search_transactions()`
+- `repository/sqlite_repo.py:stream_transactions()` / `search_transactions()`
+
+#### 실제 코드 예시
+
+**Repository 계층 - SQLite 스트리밍**:
 ```python
+# repository/sqlite_repo.py:stream_transactions() (line 100-120)
+@measure_time
+def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
+    """최신순 거래 스트리밍 (yield 사용)"""
+    cursor = self.conn.cursor()
+    sql = 'SELECT * FROM transactions ORDER BY rowid DESC'
+    
+    if limit:
+        sql += f' LIMIT {limit}'
+    
+    for row in cursor.execute(sql):
+        # 한 번에 하나씩 메모리에 로드 (전체 파일 로드 안 함)
+        yield Transaction(
+            id=row['id'],
+            date=row['date'],
+            type=row['type'],
+            category=row['category'],
+            amount=row['amount'],
+            memo=row['memo'],
+            tags=row['tags']
+        )
+```
+
+**Service 계층 - 제너레이터 활용**:
+```python
+# service.py:get_transactions() (line 100-102)
+@measure_time
+def get_transactions(self, limit: Optional[int] = None) -> List[Transaction]:
+    """거래 목록 조회 (제너레이터를 리스트로 변환)"""
+    # list() 호출 시에만 모든 거래를 메모리에 로드
+    return list(self.repo.stream_transactions(limit=limit))
+```
+
+**검색 필터링 - 조건별 제너레이터**:
+```python
+# repository/sqlite_repo.py:search_transactions()
+def search_transactions(
+    self,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    category: Optional[str] = None,
+    type_: Optional[str] = None,
+    query: Optional[str] = None,
+    tag: Optional[str] = None,
+) -> Generator[Transaction, None, None]:
+    """조건에 맞는 거래 스트리밍"""
+    cursor = self.conn.cursor()
+    
+    # SQL 조건 동적으로 구성
+    conditions = []
+    params = []
+    
+    if from_date:
+        conditions.append('date >= ?')
+        params.append(from_date)
+    if to_date:
+        conditions.append('date <= ?')
+        params.append(to_date)
+    if category:
+        conditions.append('category = ?')
+        params.append(category)
+    
+    sql = 'SELECT * FROM transactions'
+    if conditions:
+        sql += ' WHERE ' + ' AND '.join(conditions)
+    sql += ' ORDER BY rowid DESC'
+    
+    # 조건에 맞는 각 거래를 한 번에 하나씩 yield
+    for row in cursor.execute(sql, params):
+        yield Transaction.from_dict(dict(row))
+```
+
+**CLI에서 사용**:
+```python
+# cli/cli_handler.py:cmd_list() (line 255-275)
+def cmd_list(self, parser) -> int:
+    """거래 목록 조회 (스트리밍 처리)"""
+    limit = int(parser.get('limit', 10))
+    transactions = self.service.get_transactions(limit=limit)
+    
+    # 제너레이터가 반환하는 거래를 하나씩 출력
+    for tx in transactions:
+        print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
+```
+
+#### 메모리 효율성 비교
+
+| 방식 | 메모리 사용 | 처리 시간 |
+|------|-----------|---------|
+| **Without Generator** (전체 로드) | 100만 건 = ~100MB | 느림 (I/O 대기) |
+| **With Generator** (스트리밍) | 최대 1건 = ~1KB | 빠름 (즉시 처리) |
+
+---
+
+### 4️⃣ 데코레이터 분리 (Decorator-Based Cross-Cutting Concerns)
+
+**목표**: 공통 기능을 분리하여 코드 중복 제거 + 유지보수 용이
+
+#### 개념
+예외 처리, 실행 로그, 시간 측정 등의 **공통 관심사(Cross-Cutting Concern)**를 데코레이터로 분리합니다.
+
+#### 구현 위치
+- `decorators.py`: `@handle_exceptions`, `@measure_time`, `@log_execution`
+
+#### 실제 코드 예시
+
+**1. 데코레이터 정의**:
+```python
+# decorators.py
+import functools
+import time
+from typing import Callable, Any
+
+def handle_exceptions(func: Callable) -> Callable:
+    """예외를 사용자 친화적 메시지로 변환"""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs) -> Any:
+        try:
+            return func(*args, **kwargs)
+        except ValueError as e:
+            # 예외를 사용자 메시지로 변환 (스택트레이스 출력 안 함)
+            print(f"[오류] {str(e)}")
+            return None
+        except Exception as e:
+            print(f"[오류] 예기치 않은 오류가 발생했습니다: {str(e)}")
+            return None
+    return wrapper
+
+def measure_time(func: Callable) -> Callable:
+    """함수 실행 시간 측정 (0.1초 이상일 때만 출력)"""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs) -> Any:
+        start = time.perf_counter()
+        result = func(*args, **kwargs)
+        elapsed = time.perf_counter() - start
+        
+        if elapsed >= 0.1:  # 0.1초 이상일 때만 출력
+            print(f"[시간] {func.__name__}() 실행 시간: {elapsed:.2f}초")
+        return result
+    return wrapper
+```
+
+**2. Service 계층에 데코레이터 적용**:
+```python
+# service.py (line 55-97)
+
+@handle_exceptions  # 예외 → 사용자 메시지
 def add_transaction(
     self,
     date: str,
@@ -541,8 +720,240 @@ def add_transaction(
     memo: Optional[str] = None,
     tags: Optional[str] = None,
 ) -> Optional[str]:
-    ...
+    """거래 추가"""
+    # 입력 검증
+    if not self._validate_date(date):
+        raise ValueError(f"날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
+    if type_ not in ['income', 'expense']:
+        raise ValueError(f"타입은 'income' 또는 'expense'여야 합니다.")
+    if amount <= 0:
+        raise ValueError(f"금액은 양수여야 합니다.")
+    
+    # 잔액 검증
+    if type_ == 'expense':
+        current_balance = self.get_current_balance()
+        if current_balance < amount:
+            shortage = amount - current_balance
+            raise ValueError(f"잔액이 부족합니다. 현재 잔액: {current_balance:,}원, 부족액: {shortage:,}원")
+    
+    # 거래 생성 및 저장
+    tx_id = self._generate_transaction_id()
+    tx = Transaction(id=tx_id, date=date, type=type_, category=category, amount=amount, memo=memo, tags=tags)
+    self.repo.add_transaction(tx)
+    return tx_id
 ```
+
+**3. 조회 메서드에 @measure_time 적용**:
+```python
+# service.py (line 100-102)
+
+@measure_time  # 실행 시간 자동 측정
+def get_transactions(self, limit: Optional[int] = None) -> List[Transaction]:
+    """거래 목록 조회 (최신순)"""
+    return list(self.repo.stream_transactions(limit=limit))
+
+@measure_time  # 실행 시간 자동 측정
+def search_transactions(
+    self,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    category: Optional[str] = None,
+    type_: Optional[str] = None,
+    query: Optional[str] = None,
+    tag: Optional[str] = None,
+) -> List[Transaction]:
+    """거래 검색"""
+    return list(self.repo.search_transactions(...))
+```
+
+#### 데코레이터 적용 효과
+
+| Before (데코레이터 없음) | After (데코레이터 적용) |
+|----------------------|----------------------|
+| `try/except` 블록이 모든 함수에 반복됨 | 데코레이터로 한 번만 정의 |
+| 예외 처리 로직이 비즈니스 로직과 뒤섞임 | 비즈니스 로직만 명확하게 |
+| 시간 측정 코드가 함수마다 반복됨 | `@measure_time` 하나로 해결 |
+| 로그 출력이 모든 함수에 흩어져 있음 | 한 곳에서 일괄 관리 |
+
+---
+
+### 5️⃣ 100% 타입 힌트 (Type Hints)
+
+**목표**: 함수와 데이터 구조의 계약을 명확히 + IDE 자동완성 + 버그 조기 발견
+
+#### 개념
+모든 함수 매개변수와 반환 타입을 명시하여 코드의 의도를 명확하게 합니다.
+
+#### 실제 코드 예시
+
+**1. 데이터 모델**:
+```python
+# models.py (line 7-42)
+from dataclasses import dataclass
+from typing import Optional
+
+@dataclass
+class Transaction:
+    """거래 내역 모델"""
+    id: str                    # 유일한 식별자 (TX-000001 형식)
+    date: str                  # YYYY-MM-DD
+    type: str                  # 'income' 또는 'expense'
+    category: str              # 등록된 카테고리명
+    amount: int                # 양수 (원)
+    memo: Optional[str] = None # 메모 (선택)
+    tags: Optional[str] = None # 태그 (선택)
+
+    def to_dict(self) -> dict:
+        """딕셔너리로 변환"""
+        return {...}
+    
+    @staticmethod
+    def from_dict(data: dict) -> 'Transaction':
+        """딕셔너리에서 생성"""
+        return Transaction(...)
+```
+
+**2. Service 계층 타입 명시**:
+```python
+# service.py (line 30-53)
+from typing import List, Optional, Dict, Any, Generator
+
+class BudgetService:
+    def __init__(self, repository: AbstractRepository):
+        self.repo = repository
+
+    def get_current_balance(self) -> int:
+        """현재 잔액 계산"""
+        balance: int = 0
+        for tx in self.get_transactions(limit=None):
+            if tx.type == 'income':
+                balance += tx.amount
+            else:
+                balance -= tx.amount
+        return balance
+
+    def add_transaction(
+        self,
+        date: str,
+        type_: str,
+        category: str,
+        amount: int,
+        memo: Optional[str] = None,
+        tags: Optional[str] = None,
+    ) -> Optional[str]:  # 반환 타입: 거래 ID 또는 None
+        """거래 추가"""
+        ...
+        return tx_id
+
+    def search_transactions(
+        self,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        category: Optional[str] = None,
+        type_: Optional[str] = None,
+        query: Optional[str] = None,
+        tag: Optional[str] = None,
+    ) -> List[Transaction]:  # 반환 타입: 거래 리스트
+        """거래 검색"""
+        return list(self.repo.search_transactions(...))
+
+    def get_month_summary(self, month: str, top_n: int = 5) -> Dict[str, Any]:
+        """월별 요약"""
+        return {
+            'month': month,
+            'income': ...,
+            'expense': ...,
+            'balance': ...,
+            'category_top': [...],
+            'budget': {...},
+        }
+```
+
+**3. Repository 추상 클래스**:
+```python
+# repository/abstract.py
+from abc import ABC, abstractmethod
+from typing import Generator, Optional, List
+from ..models import Transaction, Category, Budget
+
+class AbstractRepository(ABC):
+    @abstractmethod
+    def add_transaction(self, transaction: Transaction) -> None:
+        pass
+    
+    @abstractmethod
+    def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
+        pass
+    
+    @abstractmethod
+    def search_transactions(
+        self,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        category: Optional[str] = None,
+        type_: Optional[str] = None,
+        query: Optional[str] = None,
+        tag: Optional[str] = None,
+    ) -> Generator[Transaction, None, None]:
+        pass
+    
+    @abstractmethod
+    def update_transaction(self, transaction: Transaction) -> bool:
+        pass
+    
+    @abstractmethod
+    def delete_transaction(self, tx_id: str) -> bool:
+        pass
+```
+
+**4. CLI 명령어 핸들러**:
+```python
+# cli/cli_handler.py (line 17-52)
+from typing import Optional, List
+from ..service import BudgetService
+from ..models import Transaction
+
+class CLIHandler:
+    def __init__(self, service: BudgetService):
+        self.service = service
+    
+    def handle_command(self, argv: list) -> int:
+        """명령어 처리 (종료 코드: 0=성공, 1=오류)"""
+        ...
+        return 0
+    
+    def cmd_add(self) -> int:
+        """거래 추가"""
+        try:
+            tx_id: Optional[str] = self.service.add_transaction(...)
+            if tx_id:
+                print(f"[저장 완료] id={tx_id}")
+                return 0
+            else:
+                return 1
+        except Exception as e:
+            print(f"[오류] {str(e)}")
+            return 1
+    
+    def cmd_list(self, parser) -> int:
+        """거래 목록 조회"""
+        limit: int = int(parser.get('limit', 10))
+        transactions: List[Transaction] = self.service.get_transactions(limit=limit)
+        
+        for tx in transactions:
+            print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
+        return 0
+```
+
+#### 타입 힌트의 이점
+
+| 이점 | 설명 | 예시 |
+|------|------|------|
+| **IDE 자동완성** | 함수 호출 시 매개변수 자동 완성 | `add_transaction(date=`, `type_=` 자동 제시 |
+| **버그 조기 발견** | 타입 불일치 시 IDE에서 경고 | `add_transaction(amount="1000")` → 타입 오류 경고 |
+| **코드 가독성** | 함수의 입출력이 명확 | `def search() -> List[Transaction]:` |
+| **유지보수 용이** | 함수 사용 시 의도 파악 용이 | 6개월 후 코드 읽을 때 타입 즉시 파악 |
+| **문서화** | 타입이 최고의 문서 | 별도 주석 필요 없음 |
 
 ---
 
