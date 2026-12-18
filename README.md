@@ -13,6 +13,7 @@ Python 표준 라이브러리만을 사용한 하이브리드 가계부 애플�
 - **제너레이터 스트리밍**: 대용량 파일도 메모리 효율적으로 처리
 - **데코레이터 분리**: 예외처리, 로그, 시간측정 공통화
 - **100% 타입 힌트**: 모든 함수와 메서드에 타입 명시
+- **✨ 모듈화 아키텍처**: 각 명령어를 별도 파일로 분리 (유지보수/재사용성↑)
 
 ## 📋 필수 요구사항
 
@@ -1223,34 +1224,195 @@ month,amount,created_at
 
 ---
 
-## 🏗️ 프로젝트 구조
+## 🏗️ 프로젝트 구조 (모듈화)
 
 ```
 budget_app/
-├── __init__.py              # 패키지 초기화
-├── __main__.py              # CLI 진입점
-├── models.py                # 데이터 모델 (Transaction, Category, Budget)
-├── decorators.py            # 공통 데코레이터 (@handle_exceptions, @measure_time)
-├── service.py               # 비즈니스 로직 (CLI + GUI 공유)
-├── modes.py                 # 실행 모드 (CLI/GUI/하이브리드)
-├── cli/                     # CLI 모듈
+├── __init__.py                 # 패키지 초기화
+├── __main__.py                 # CLI 진입점
+├── models.py                   # 데이터 모델 (Transaction, Category, Budget)
+├── decorators.py               # 공통 데코레이터 (@handle_exceptions, @measure_time)
+├── service.py                  # 비즈니스 로직 (CLI + GUI 공유)
+├── modes.py                    # 실행 모드 (CLI/GUI/하이브리드)
+├── cli/                        # CLI 모듈
 │   ├── __init__.py
-│   ├── parser.py           # 명령줄 옵션 파서
-│   └── cli_handler.py      # 10가지 명령어 처리 (cmd_add ~ cmd_export)
-├── gui/                     # GUI 모듈 (tkinter)
+│   ├── parser.py              # 명령줄 옵션 파서
+│   ├── cli_handler.py         # ✨ 명령어 라우터 (85줄)
+│   └── commands/              # 🆕 개별 명령어 모듈
+│       ├── __init__.py        # 패키지 초기화 & 모든 명령어 export
+│       ├── base_command.py    # 모든 명령어가 상속하는 기본 클래스
+│       ├── add_command.py     # 1️⃣ 거래 추가 (170줄)
+│       ├── list_command.py    # 2️⃣ 거래 목록 (20줄)
+│       ├── search_command.py  # 3️⃣ 거래 검색 (40줄)
+│       ├── summary_command.py # 4️⃣ 월별 요약 (35줄)
+│       ├── budget_command.py  # 5️⃣ 예산 설정 (18줄)
+│       ├── category_command.py # 6️⃣ 카테고리 관리 (25줄)
+│       ├── update_command.py  # 7️⃣ 거래 수정 (44줄)
+│       ├── delete_command.py  # 8️⃣ 거래 삭제 (17줄)
+│       ├── import_command.py  # 9️⃣ CSV 가져오기 (14줄)
+│       └── export_command.py  # 🔟 CSV 내보내기 (18줄)
+├── gui/                        # GUI 모듈 (tkinter)
 │   ├── __init__.py
-│   └── gui_app.py          # GUI 메인 애플리케이션
-└── repository/              # 저장소 (SQLite + CSV)
+│   └── gui_app.py             # GUI 메인 애플리케이션
+└── repository/                 # 저장소 (SQLite + CSV)
     ├── __init__.py
-    ├── abstract.py         # 추상 베이스 클래스
-    ├── sqlite_repo.py      # SQLite 구현
-    └── csv_repo.py         # CSV 구현
+    ├── abstract.py            # 추상 베이스 클래스
+    ├── sqlite_repo.py         # SQLite 구현
+    └── csv_repo.py            # CSV 구현
 
-data/                        # 데이터 저장 폴더 (자동 생성)
-├── budget.db               # SQLite
-├── transactions.csv        # 거래 백업
-├── categories.csv          # 카테고리 백업
-└── budgets.csv             # 예산 백업
+data/                           # 데이터 저장 폴더 (자동 생성)
+├── budget.db                  # SQLite
+├── transactions.csv           # 거래 백업
+├── categories.csv             # 카테고리 백업
+└── budgets.csv                # 예산 백업
+```
+
+### 📂 명령어별 모듈화의 이점
+
+**Before (모듈화 전)**:
+```python
+# cli_handler.py (770줄)
+class CLIHandler:
+    def cmd_add(self): ...       # 170줄
+    def cmd_list(self): ...      # 20줄
+    def cmd_search(self): ...    # 40줄
+    def cmd_summary(self): ...   # 35줄
+    # ... 나머지 6개 명령어
+    # 공통 기능 중복 (약자 변환, 포맷팅)
+```
+
+**After (모듈화 후)**:
+```python
+# cli_handler.py (85줄 - 라우터만)
+class CLIHandler:
+    def __init__(self, service):
+        self.commands = {
+            'add': AddCommand(service),
+            'list': ListCommand(service),
+            'search': SearchCommand(service),
+            # ... 나머지 명령어
+        }
+    
+    def handle_command(self, argv):
+        # 명령어를 해당 Command 객체에 라우팅
+        return self.commands[cmd].execute(**options)
+
+# commands/base_command.py (공통 기능)
+class BaseCommand(ABC):
+    # 약자 매핑, 포맷팅, 검증 등 공통 기능
+    CATEGORY_ABBR_MAP = {...}
+    TYPE_ABBR_MAP = {'i': 'income', 'e': 'expense'}
+    
+    @abstractmethod
+    def execute(self, **kwargs) -> int:
+        pass
+
+# commands/add_command.py (170줄)
+class AddCommand(BaseCommand):
+    def execute(self, **kwargs) -> int:
+        # 거래 추가 로직만 담당
+        pass
+
+# commands/list_command.py (20줄)
+class ListCommand(BaseCommand):
+    def execute(self, limit: int = 10, **kwargs) -> int:
+        # 거래 목록 조회 로직만 담당
+        pass
+```
+
+**개선 효과**:
+
+| 항목 | Before | After | 개선도 |
+|------|--------|-------|--------|
+| **cli_handler.py** | 770줄 | 85줄 | 🔥 89% 축소 |
+| **코드 중복** | 높음 | 낮음 | ✅ BaseCommand에서 통합 |
+| **각 명령어 파일** | - | 15-170줄 | ✅ 명확하고 작음 |
+| **찾기 용이성** | ❌ 어려움 | ✅ 매우 쉬움 | 명령어별 파일 분리 |
+| **테스트 용이성** | ❌ 어려움 | ✅ 쉬움 | 각 명령어 독립 테스트 |
+| **새 명령어 추가** | ❌ 큰 파일에 메서드 추가 | ✅ 새 파일만 생성 | 간단함 |
+| **코드 재사용** | ❌ 낮음 (CLI 전용) | ✅ 높음 (CLI/GUI 양쪽) | GUI에서도 사용 가능 |
+| **협업 충돌** | ❌ 높음 | ✅ 거의 없음 | 파일 분리로 충돌 감소 |
+| **유지보수성** | ❌ 어려움 | ✅ 쉬움 | 명확한 책임 분리 |
+
+---
+
+## 🎯 모듈화 아키텍처의 이점
+
+### 명령어별 모듈화의 핵심 가치
+
+**1. 유지보수성 ⬆️**
+```python
+# 버그 수정 시
+# Before: cli_handler.py(770줄) 에서 cmd_add 메서드 찾기 → 힘듦
+# After: add_command.py(170줄) 열기 → 즉시 로직 파악 ✅
+
+$ grep -r "def execute" budget_app/cli/commands/
+# 각 명령어가 독립적인 파일에서 명확하게 보임
+```
+
+**2. 테스트 용이성 ⬆️**
+```python
+# 각 명령어를 독립적으로 테스트 가능
+from budget_app.cli.commands import AddCommand, SearchCommand
+
+class TestAddCommand(unittest.TestCase):
+    def test_add_valid_transaction(self):
+        cmd = AddCommand(mock_service)
+        result = cmd.execute(...)
+        self.assertEqual(result, 0)
+
+class TestSearchCommand(unittest.TestCase):
+    def test_search_by_category(self):
+        cmd = SearchCommand(mock_service)
+        result = cmd.execute(category='food')
+        # ...
+```
+
+**3. 코드 재사용성 ⬆️**
+```python
+# GUI에서도 동일한 Command 객체 사용 가능
+from budget_app.cli.commands import (
+    AddCommand, SearchCommand, ExportCommand
+)
+
+class GUIApp:
+    def __init__(self, service):
+        # CLI와 완벽하게 동일한 로직 재사용!
+        self.add_cmd = AddCommand(service)
+        self.search_cmd = SearchCommand(service)
+        self.export_cmd = ExportCommand(service)
+    
+    def button_add_clicked(self):
+        # GUI 입력값을 execute()에 전달
+        return self.add_cmd.execute()
+```
+
+**4. 협업 효율성 ⬆️**
+```
+Team Member A: add_command.py 개발
+Team Member B: search_command.py 개발
+Team Member C: export_command.py 개발
+
+# 충돌 없이 병렬 개발 가능!
+# (Before: 모두 cli_handler.py 수정 → 충돌 위험)
+```
+
+**5. 확장성 ⬆️**
+```python
+# 새 명령어 추가 (예: backup)
+# Step 1: commands/backup_command.py 생성
+class BackupCommand(BaseCommand):
+    def execute(self, **kwargs) -> int:
+        # 백업 로직
+        pass
+
+# Step 2: commands/__init__.py에 추가
+from .backup_command import BackupCommand
+
+# Step 3: cli_handler.py에 등록
+self.commands['backup'] = BackupCommand(service)
+
+# 완료! cli_handler.py 나머지 코드는 수정 없음
 ```
 
 ---
