@@ -125,130 +125,121 @@ python -m budget_app
 - **출력**: 거래 ID + 예산 초과 경고 (if any)
 - **검증**: 잔액 부족 시 거래 거부
 
-**실제 코드 구현** (`cli/commands/add_command.py`):
+**실제 코드 구현** (`cli/commands/add_command.py:AddCommand.execute()`):
 ```python
-def cmd_add(self) -> int:
+class AddCommand(BaseCommand):
     """거래 추가 (대화형, 단계별 검증)"""
-    # 전체 프로세스를 try/except로 감싸서 예외 처리
-    try:
-        print("\n=== 거래 추가 ===")
 
-        # ===== STEP 1: 날짜 입력 (년/월/일 각각, 반복하면서 검증) =====
-        year = None
-        while not year:  # 유효한 연을 입력할 때까지 반복
-            year_input = input("연(YYYY): ").strip()  # 사용자 입력받기
-            if year_input.isdigit() and len(year_input) == 4:  # 4자리 숫자 검증
-                year = year_input
-            else:
-                print("[오류] 연은 4자리 숫자여야 합니다.")
+    @handle_exceptions
+    def execute(self, **kwargs) -> int:
+        """대화형 입력으로 거래 추가"""
+        try:
+            print("\n=== 거래 추가 ===")
 
-        month = None
-        while not month:  # 유효한 월을 입력할 때까지 반복
-            month_input = input("월(MM): ").strip()
-            if month_input.isdigit() and len(month_input) == 2:  # 2자리 숫자 검증 (01-12)
-                month = month_input
-            else:
-                print("[오류] 월은 2자리 숫자여야 합니다.")
-
-        day = None
-        while not day:  # 유효한 일을 입력할 때까지 반복
-            day_input = input("일(DD): ").strip()
-            if day_input.isdigit() and len(day_input) == 2:  # 2자리 숫자 검증 (01-31)
-                day = day_input
-            else:
-                print("[오류] 일은 2자리 숫자여야 합니다.")
-
-        date = f"{year}-{month}-{day}"  # YYYY-MM-DD 형식으로 조합
-
-        # ===== STEP 2: 타입 입력 (반복하면서 검증) =====
-        type_ = None
-        while not type_:  # 유효한 타입을 입력할 때까지 반복
-            type_input = input("타입(income(i)/expense(e)): ").strip().lower()
-            # 약자로 입력받은 경우 전체 이름으로 변환 (i → income, e → expense)
-            if type_input in self.TYPE_ABBR_MAP:  # TYPE_ABBR_MAP = {'i': 'income', 'e': 'expense'}
-                type_input = self.TYPE_ABBR_MAP[type_input]
-
-            if type_input in ['income', 'expense']:  # 유효한 타입인지 검증
-                type_ = type_input
-            else:
-                print("[오류] 타입은 'income'(i) 또는 'expense'(e)여야 합니다.")
-
-        # ===== STEP 3: 카테고리 입력 (반복하면서 검증) =====
-        categories = self.service.get_categories(type_=type_)  # 현재 타입에 맞는 카테고리 목록 조회
-        abbr_map = self._get_category_abbr_map()  # 카테고리 약자 매핑 테이블 생성
-        reverse_abbr = {v: k for k, v in abbr_map.items()}  # 역 매핑 (full_name → abbr)
-
-        print(f"등록된 카테고리: {self._format_categories_with_abbr(categories)}")  # 사용 가능한 카테고리 출력
-
-        category = None
-        while not category:  # 유효한 카테고리를 입력할 때까지 반복
-            category_input = input("카테고리 (약자로 입력): ").strip().lower()
-            # 약자로 입력받은 경우 전체 이름으로 변환 (fo → food, tr → transport)
-            if category_input in abbr_map:
-                category_input = abbr_map[category_input]
-
-            if self.service.repo.category_exists(category_input):  # DB에서 카테고리 존재 확인
-                category = category_input
-            else:
-                print(f"[오류] 등록되지 않은 카테고리입니다: {category_input}")
-
-        # ===== STEP 4: 금액 입력 (반복하면서 검증) =====
-        amount = None
-        while not amount:  # 유효한 금액을 입력할 때까지 반복
-            try:
-                amount_input = input("금액(양수): ").strip()
-                amount_val = int(amount_input)  # 문자열을 정수로 변환
-                if amount_val <= 0:  # 양수 검증
-                    print("[오류] 금액은 양수여야 합니다.")
+            # ===== STEP 1: 날짜 입력 (년/월/일 각각, 반복하면서 검증) =====
+            year = None
+            while not year:
+                year_input = input("연(YYYY): ").strip()
+                if year_input.isdigit() and len(year_input) == 4:
+                    year = year_input
                 else:
-                    amount = amount_val
-            except ValueError:  # 정수 변환 실패 시
-                print("[오류] 금액은 숫자여야 합니다.")
+                    print("[오류] 연은 4자리 숫자여야 합니다.")
 
-        # ===== STEP 5: 메모와 태그 입력 (선택사항) =====
-        memo = input("메모(선택, 엔터 스킵): ").strip() or None  # 엔터만 누르면 None
-        tags = input("태그(쉼표로 구분, 엔터 스킵): ").strip() or None  # 쉼표로 구분 (예: "meal,lunch")
-
-        # ===== STEP 6: 입력 내용 확인 =====
-        while True:  # 사용자 확인까지 반복
-            print("\n=== 입력 내용 확인 ===")
-            print(f"날짜: {date}")
-            print(f"타입: {type_}")
-            print(f"카테고리: {category}")
-            print(f"금액: {amount:,}원")  # :,로 천단위 쉼표 표시
-            print(f"메모: {memo or '(없음)'}")
-            print(f"태그: {tags or '(없음)'}")
-
-            # ===== STEP 7: 사용자 확인 =====
-            confirm = input("\n저장하시겠습니까? (y:저장/n:취소/e:수정): ").strip().lower()
-            if confirm in ['y', 'yes']:
-                # 저장 처리
-                tx_id = self.service.add_transaction(date, type_, category, amount, memo, tags)
-                # @handle_exceptions 데코레이터에서 예외 처리 (ValueError → 사용자 메시지)
-                # - 날짜 형식 오류
-                # - 잔액 부족 (expense인 경우)
-                
-                if tx_id:
-                    print(f"[저장 완료] id={tx_id}")  # 저장 성공 메시지
-                    # 예산 초과 경고 (if any)
-                    warning = self.service.check_budget_warning(date)
-                    if warning:
-                        print(warning)  # [경고] 예산을 초과했습니다! 초과액: XXX원 (초과율: YYY%)
-                    return 0  # 정상 종료
+            month = None
+            while not month:
+                month_input = input("월(MM): ").strip()
+                if month_input.isdigit() and len(month_input) == 2:
+                    month = month_input
                 else:
-                    return 1  # 오류 종료
-            elif confirm in ['n', 'no']:
-                print("[취소] 거래 추가가 취소되었습니다.")
-                return 0
-            elif confirm in ['e', 'edit']:
-                # 수정할 필드 선택 (1-6번 중 하나)
-                # ... (필드 재입력 로직)
-            else:
-                print("[오류] y, n, 또는 e를 입력하세요.")
+                    print("[오류] 월은 2자리 숫자여야 합니다.")
 
-    except Exception as e:  # 예상 밖의 오류 처리
-        print(f"[오류] {str(e)}")
-        return 1
+            day = None
+            while not day:
+                day_input = input("일(DD): ").strip()
+                if day_input.isdigit() and len(day_input) == 2:
+                    day = day_input
+                else:
+                    print("[오류] 일은 2자리 숫자여야 합니다.")
+
+            date = f"{year}-{month}-{day}"
+
+            # ===== STEP 2: 타입 입력 (반복하면서 검증) =====
+            type_ = None
+            while not type_:
+                type_input = input("타입(income(i)/expense(e)): ").strip().lower()
+                if type_input in self.TYPE_ABBR_MAP:
+                    type_input = self.TYPE_ABBR_MAP[type_input]
+                if type_input in ['income', 'expense']:
+                    type_ = type_input
+                else:
+                    print("[오류] 타입은 'income'(i) 또는 'expense'(e)여야 합니다.")
+
+            # ===== STEP 3: 카테고리 입력 (반복하면서 검증) =====
+            categories = self.service.get_categories(type_=type_)
+            abbr_map = self._get_category_abbr_map()
+
+            print(f"등록된 카테고리: {self._format_categories_with_abbr(categories)}")
+            category = None
+            while not category:
+                category_input = input("카테고리 (약자로 입력): ").strip().lower()
+                if category_input in abbr_map:
+                    category_input = abbr_map[category_input]
+                if self.service.repo.category_exists(category_input):
+                    category = category_input
+                else:
+                    print(f"[오류] 등록되지 않은 카테고리입니다: {category_input}")
+
+            # ===== STEP 4: 금액 입력 (반복하면서 검증) =====
+            amount = None
+            while not amount:
+                try:
+                    amount_input = input("금액(양수): ").strip()
+                    amount_val = int(amount_input)
+                    if amount_val <= 0:
+                        print("[오류] 금액은 양수여야 합니다.")
+                    else:
+                        amount = amount_val
+                except ValueError:
+                    print("[오류] 금액은 숫자여야 합니다.")
+
+            # ===== STEP 5: 메모와 태그 입력 (선택사항) =====
+            memo = input("메모(선택, 엔터 스킵): ").strip() or None
+            tags = input("태그(쉼표로 구분, 엔터 스킵): ").strip() or None
+
+            # ===== STEP 6: 입력 내용 확인 =====
+            while True:
+                print("\n=== 입력 내용 확인 ===")
+                print(f"날짜: {date}")
+                print(f"타입: {type_}")
+                print(f"카테고리: {category}")
+                print(f"금액: {amount:,}원")
+                print(f"메모: {memo or '(없음)'}")
+                print(f"태그: {tags or '(없음)'}")
+
+                # ===== STEP 7: 사용자 확인 =====
+                confirm = input("\n저장하시겠습니까? (y:저장/n:취소/e:수정): ").strip().lower()
+                if confirm in ['y', 'yes']:
+                    tx_id = self.service.add_transaction(date, type_, category, amount, memo, tags)
+                    if tx_id:
+                        print(f"[저장 완료] id={tx_id}")
+                        warning = self.service.check_budget_warning(date)
+                        if warning:
+                            print(warning)
+                        return 0
+                    else:
+                        return 1
+                elif confirm in ['n', 'no']:
+                    print("[취소] 거래 추가가 취소되었습니다.")
+                    return 0
+                elif confirm in ['e', 'edit']:
+                    # 수정할 필드 선택 (1-6번 중 하나)
+                    # ... (필드 재입력 로직)
+                else:
+                    print("[오류] y, n, 또는 e를 입력하세요.")
+
+        except Exception as e:
+            print(f"[오류] {str(e)}")
+            return 1
 ```
 
 **실행 흐름 (사용 예시)**:
@@ -295,13 +286,15 @@ $ python -m budget_app add
 - 스트리밍 처리: `service.get_transactions()` → `repo.stream_transactions()` (메모리 효율)
 - **출력**: 테이블 형식 (ID, 날짜, 타입, 카테고리, 금액, 메모, 태그)
 
-**실제 코드 구현** (`cli/commands/list_command.py`):
+**실제 코드 구현** (`cli/commands/list_command.py:ListCommand.execute()`):
 ```python
-def cmd_list(self, parser) -> int:
-    """거래 목록 조회 (스트리밍 처리로 메모리 효율)"""
-    try:
-        # 사용자가 입력한 limit 옵션 가져오기 (기본값: 10)
-        limit = int(parser.get('limit', 10))
+class ListCommand(BaseCommand):
+    """거래 목록 조회 (스트리밍 처리)"""
+
+    def execute(self, limit: int = 10, **kwargs) -> int:
+        """거래 목록 조회 (스트리밍 처리로 메모리 효율)"""
+        try:
+            limit = int(limit)
         
         # Service 계층으로부터 거래 목록 조회
         # - 내부적으로 repo.stream_transactions(limit=limit) 호출
@@ -386,18 +379,21 @@ transactions = list(generator)  # 필요한 10개만 메모리에 로드
 - **조합 검색**: 모든 조건 AND로 결합 (SQL WHERE절)
 - **출력**: 조건 맞는 거래 목록 (최신순)
 
-**실제 코드 구현** (`cli/commands/search_command.py`):
+**실제 코드 구현** (`cli/commands/search_command.py:SearchCommand.execute()`):
 ```python
-def cmd_search(self, parser) -> int:
+class SearchCommand(BaseCommand):
     """거래 검색 (다양한 조건으로 필터링)"""
-    try:
-        # ===== 옵션 파라미터 추출 =====
-        from_date = parser.get('from')      # 시작 날짜 (YYYY-MM-DD)
-        to_date = parser.get('to')          # 종료 날짜 (YYYY-MM-DD)
-        category = parser.get('category')   # 카테고리
-        type_ = parser.get('type')          # 타입 (income/expense)
-        query = parser.get('q')             # 메모 키워드
-        tag = parser.get('tag')             # 태그
+
+    def execute(self,
+                from_date: Optional[str] = None,
+                to_date: Optional[str] = None,
+                category: Optional[str] = None,
+                type_: Optional[str] = None,
+                q: Optional[str] = None,
+                tag: Optional[str] = None,
+                **kwargs) -> int:
+        """거래 검색 (다양한 조건으로 필터링)"""
+        try:
 
         # ===== 카테고리 약자 변환 (fo → food, tr → transport) =====
         if category:
@@ -487,7 +483,7 @@ WHERE (from_date가 있으면 date >= from_date)
   AND (type_이 있으면 type = type)
   AND (query가 있으면 memo LIKE %query%)
   AND (tag가 있으면 tags LIKE %tag%)
-ORDER BY rowid DESC
+ORDER BY date DESC, id DESC
 ```
 
 **지원하는 조건**:
@@ -502,26 +498,26 @@ ORDER BY rowid DESC
 
 ---
 
-### 4️⃣ summary (월별 요약) - `cli/cli_handler.py:cmd_summary()`
+### 4️⃣ summary (월별 요약) - `cli/commands/summary_command.py`
 
 **기능**: 월별 수입/지출/잔액 및 카테고리별 지출 TOP N
 - 옵션 (필수): `-month YYYY-MM`
 - 옵션 (선택): `-top N` (기본값: 5)
 - **출력**: 총 수입/지출/잔액 + 예산 사용률 + 카테고리 TOP N
 
-**실제 코드 구현** (`cli/cli_handler.py:322-357`):
+**실제 코드 구현** (`cli/commands/summary_command.py:SummaryCommand.execute()`):
 ```python
-def cmd_summary(self, parser) -> int:
+class SummaryCommand(BaseCommand):
     """월별 요약 (수입/지출/잔액/예산/카테고리 TOP N)"""
-    try:
-        # -month YYYY-MM 옵션 (필수)
-        month = parser.get('month')
-        if not month:  # month 옵션이 없으면 오류
+
+    def execute(self, month: Optional[str] = None, top: int = 5, **kwargs) -> int:
+        """월별 요약 (수입/지출/잔액/예산/카테고리 TOP N)"""
+        try:
+            if not month:
             print("[오류] -month YYYY-MM 옵션이 필수입니다.")
             return 1
 
-        # -top N 옵션 (선택, 기본값: 5)
-        top_n = int(parser.get('top', 5))
+        top_n = int(top)
         
         # Service 계층으로부터 월별 요약 데이터 조회
         # get_month_summary()는 다음을 계산하여 반환:
@@ -616,37 +612,27 @@ $ python -m budget_app summary -month 2024-01 -top 3
 - **출력**: 저장 완료 메시지
 - **연계**: `summary` 명령에서 예산 사용률/초과 경고 표시
 
-**실제 코드 구현** (`cli/commands/budget_command.py`):
+**실제 코드 구현** (`cli/commands/budget_command.py:BudgetCommand.execute()`):
 ```python
-def cmd_budget(self, parser) -> int:
+class BudgetCommand(BaseCommand):
     """예산 설정 (월별 예산액 저장)"""
-    try:
-        # 서브 명령어 확인 (현재는 'set'만 지원)
-        sub_cmd = parser.sub_command
-        if sub_cmd == 'set':
-            # -month YYYY-MM 옵션 (필수)
-            month = parser.get('month')
-            # -amount <금액> 옵션 (필수)
-            amount = parser.get('amount')
-            
-            # 두 옵션이 모두 있는지 확인
+
+    @handle_exceptions
+    def execute(self, sub_command: Optional[str] = None, month: Optional[str] = None, amount: Optional[str] = None, **kwargs) -> int:
+        """예산 설정 (월별 예산액 저장)"""
+        try:
+            if sub_command != 'set':
+                print("[오류] 'budget set' 형식으로 사용하세요.")
+                return 1
+
             if not month or not amount:
                 print("[오류] -month YYYY-MM -amount <금액> 옵션이 필수입니다.")
                 return 1
-            
-            # Service 계층에서 예산 저장
-            # @handle_exceptions 데코레이터에서 예외 처리:
-            # - 월 형식 오류
-            # - 금액이 음수/0
+
             self.service.set_budget(month, int(amount))
-            
-            # 저장 완료 메시지
+
             print(f"[저장 완료] {month} 예산 {int(amount):,}원")
             return 0
-        else:
-            # 다른 서브 명령어는 지원하지 않음
-            print("[오류] 'budget set' 형식으로 사용하세요.")
-            return 1
     except Exception as e:  # 예상 밖의 오류 처리
         print(f"[오류] {str(e)}")
         return 1
@@ -669,49 +655,39 @@ $ python -m budget_app budget set -month 2024-01 -amount 500000
   3. `category remove`: 카테고리 삭제 (사용 중 불가)
 - **출력**: 카테고리 목록 또는 성공/실패 메시지
 
-**실제 코드 구현** (`cli/commands/category_command.py`):
+**실제 코드 구현** (`cli/commands/category_command.py:CategoryCommand.execute()`):
 ```python
-def cmd_category(self, parser) -> int:
+class CategoryCommand(BaseCommand):
     """카테고리 관리 (add/list/remove)"""
-    try:
-        # 서브 명령어 확인
-        sub_cmd = parser.sub_command
-        
-        if sub_cmd == 'add':
-            # ===== 카테고리 추가 =====
-            name = input("카테고리명: ").strip()  # 사용자로부터 카테고리명 입력
-            # Service 계층에서 카테고리 추가
-            # @handle_exceptions에서 예외 처리:
-            # - 이미 존재하는 카테고리
-            self.service.add_category(name)
-            print(f"[저장 완료] category={name}")
-            return 0
-            
-        elif sub_cmd == 'list':
-            # ===== 카테고리 목록 조회 =====
-            categories = self.service.get_categories()  # 모든 카테고리 조회
-            print("\n등록된 카테고리:")
-            for cat in categories:
-                print(f"- {cat}")  # 하이픈으로 각 카테고리 표시
-            return 0
-            
-        elif sub_cmd == 'remove':
-            # ===== 카테고리 삭제 =====
-            name = input("삭제할 카테고리명: ").strip()
-            # Service 계층에서 카테고리 삭제
-            # @handle_exceptions에서 예외 처리:
-            # - 존재하지 않는 카테고리
-            # - 사용 중인 카테고리 (삭제 불가)
-            self.service.delete_category(name)
-            print(f"[삭제 완료] {name}")
-            return 0
-        else:
-            # 지원하지 않는 서브 명령어
-            print("[오류] 'category add/list/remove' 형식으로 사용하세요.")
+
+    @handle_exceptions
+    def execute(self, sub_command: Optional[str] = None, **kwargs) -> int:
+        """카테고리 관리 (add/list/remove)"""
+        try:
+            if sub_command == 'add':
+                name = input("카테고리명: ").strip()
+                self.service.add_category(name)
+                print(f"[저장 완료] category={name}")
+                return 0
+
+            elif sub_command == 'list':
+                categories = self.service.get_categories()
+                print("\n등록된 카테고리:")
+                for cat in categories:
+                    print(f"- {cat}")
+                return 0
+
+            elif sub_command == 'remove':
+                name = input("삭제할 카테고리명: ").strip()
+                self.service.delete_category(name)
+                print(f"[삭제 완료] {name}")
+                return 0
+            else:
+                print("[오류] 'category add/list/remove' 형식으로 사용하세요.")
+                return 1
+        except Exception as e:
+            print(f"[오류] {str(e)}")
             return 1
-    except Exception as e:  # 예상 밖의 오류 처리
-        print(f"[오류] {str(e)}")
-        return 1
 ```
 
 **실행 흐름 (사용 예시)**:
@@ -743,67 +719,57 @@ $ python -m budget_app category remove
 - **약자 변환**: 카테고리/타입 약자 자동 변환
 - **출력**: 수정 완료/실패 메시지
 
-**실제 코드 구현** (`cli/commands/update_command.py`):
+**실제 코드 구현** (`cli/commands/update_command.py:UpdateCommand.execute()`):
 ```python
-def cmd_update(self, parser) -> int:
+class UpdateCommand(BaseCommand):
     """거래 수정 (옵션 기반)"""
-    try:
-        # -id TX-ID 옵션 (필수)
-        tx_id = parser.get('id')
-        if not tx_id:  # id 옵션이 없으면 오류
-            print("[오류] -id <거래ID> 옵션이 필수입니다.")
+
+    def execute(self,
+                id: Optional[str] = None,
+                date: Optional[str] = None,
+                type_: Optional[str] = None,
+                category: Optional[str] = None,
+                amount: Optional[str] = None,
+                memo: Optional[str] = None,
+                tags: Optional[str] = None,
+                **kwargs) -> int:
+        """거래 수정 (옵션 기반)"""
+        try:
+            if not id:
+                print("[오류] -id <거래ID> 옵션이 필수입니다.")
+                return 1
+
+            if amount:
+                amount = int(amount)
+
+            if category:
+                abbr_map = self._get_category_abbr_map()
+                if category.lower() in abbr_map:
+                    category = abbr_map[category.lower()]
+
+            if type_:
+                if type_.lower() in self.TYPE_ABBR_MAP:
+                    type_ = self.TYPE_ABBR_MAP[type_.lower()]
+
+            success = self.service.update_transaction(
+                id,
+                date=date,
+                type_=type_,
+                category=category,
+                amount=amount,
+                memo=memo,
+                tags=tags
+            )
+
+            if success:
+                print(f"[수정 완료] {id}")
+                return 0
+            else:
+                print(f"[오류] 거래를 찾을 수 없습니다: {id}")
+                return 1
+        except Exception as e:
+            print(f"[오류] {str(e)}")
             return 1
-
-        # ===== 선택적 필드 옵션 추출 =====
-        date = parser.get('date')           # -date YYYY-MM-DD
-        type_ = parser.get('type')          # -type income/expense
-        category = parser.get('category')   # -category food
-        amount = parser.get('amount')       # -amount 15000
-        memo = parser.get('memo')           # -memo 점심
-        tags = parser.get('tags')           # -tags meal,lunch
-
-        # ===== 금액 형식 변환 (문자열 → 정수) =====
-        if amount:
-            amount = int(amount)
-
-        # ===== 카테고리 약자 변환 (fo → food) =====
-        if category:
-            abbr_map = self._get_category_abbr_map()
-            if category.lower() in abbr_map:  # 약자 목록에 있는지 확인
-                category = abbr_map[category.lower()]  # 약자 → 전체 이름으로 변환
-
-        # ===== 타입 약자 변환 (i → income, e → expense) =====
-        if type_:
-            if type_.lower() in self.TYPE_ABBR_MAP:
-                type_ = self.TYPE_ABBR_MAP[type_.lower()]
-
-        # ===== Service 계층에서 거래 수정 =====
-        # None인 필드는 기존 값을 유지
-        # @handle_exceptions에서 예외 처리:
-        # - 거래 ID가 없음
-        # - 날짜 형식 오류
-        # - 타입/카테고리 오류
-        # - 금액이 음수/0
-        success = self.service.update_transaction(
-            tx_id, 
-            date=date, 
-            type_=type_, 
-            category=category,
-            amount=amount, 
-            memo=memo, 
-            tags=tags
-        )
-
-        if success:
-            print(f"[수정 완료] {tx_id}")
-            return 0
-        else:
-            # 거래 ID가 없는 경우
-            print(f"[오류] 거래를 찾을 수 없습니다: {tx_id}")
-            return 1
-    except Exception as e:  # 예상 밖의 오류 처리
-        print(f"[오류] {str(e)}")
-        return 1
 ```
 
 **실행 흐름 (사용 예시)**:
@@ -829,32 +795,29 @@ $ python -m budget_app update -id TX-999999 -amount 100
 - 필수 옵션: `-id TX-ID`
 - **출력**: 삭제 완료/실패 메시지
 
-**실제 코드 구현** (`cli/commands/delete_command.py`):
+**실제 코드 구현** (`cli/commands/delete_command.py:DeleteCommand.execute()`):
 ```python
-def cmd_delete(self, parser) -> int:
+class DeleteCommand(BaseCommand):
     """거래 삭제"""
-    try:
-        # -id TX-ID 옵션 (필수)
-        tx_id = parser.get('id')
-        if not tx_id:  # id 옵션이 없으면 오류
-            print("[오류] -id <거래ID> 옵션이 필수입니다.")
-            return 1
 
-        # Service 계층에서 거래 삭제
-        # @handle_exceptions에서 예외 처리:
-        # - 거래 ID가 없음
-        success = self.service.delete_transaction(tx_id)
-        
-        if success:
-            print(f"[삭제 완료] {tx_id}")
-            return 0
-        else:
-            # 거래 ID가 없는 경우
-            print(f"[오류] 거래를 찾을 수 없습니다: {tx_id}")
+    def execute(self, id: Optional[str] = None, **kwargs) -> int:
+        """거래 삭제"""
+        try:
+            if not id:
+                print("[오류] -id <거래ID> 옵션이 필수입니다.")
+                return 1
+
+            success = self.service.delete_transaction(id)
+
+            if success:
+                print(f"[삭제 완료] {id}")
+                return 0
+            else:
+                print(f"[오류] 거래를 찾을 수 없습니다: {id}")
+                return 1
+        except Exception as e:
+            print(f"[오류] {str(e)}")
             return 1
-    except Exception as e:  # 예상 밖의 오류 처리
-        print(f"[오류] {str(e)}")
-        return 1
 ```
 
 **실행 흐름 (사용 예시)**:
@@ -878,30 +841,27 @@ $ python -m budget_app delete -id TX-999999
 - **중복 방지**: 기존 ID는 자동으로 스킵
 - **출력**: 처리 건수 (imported, skipped)
 
-**실제 코드 구현** (`cli/commands/import_command.py`):
+**실제 코드 구현** (`cli/commands/import_command.py:ImportCommand.execute()`):
 ```python
-def cmd_import(self, parser) -> int:
+class ImportCommand(BaseCommand):
     """거래 가져오기 (CSV 파일)"""
-    try:
-        # -from <csv파일> 옵션 (필수)
-        from_path = parser.get('from')
-        if not from_path:  # from 옵션이 없으면 오류
-            print("[오류] -from <csv파일> 옵션이 필수입니다.")
-            return 1
 
-        # Service 계층에서 CSV 파일 가져오기
-        # @handle_exceptions에서 예외 처리:
-        # - 파일을 찾을 수 없음
-        # - CSV 형식 오류
-        # - 데이터 형식 오류
-        imported, skipped = self.service.import_transactions(from_path)
-        
-        # 처리 결과 출력 (imported: 새로 추가, skipped: 중복/오류로 건너뜀)
-        print(f"[완료] {from_path} (imported={imported}, skipped={skipped})")
-        return 0
-    except Exception as e:  # 예상 밖의 오류 처리
-        print(f"[오류] {str(e)}")
-        return 1
+    @handle_exceptions
+    def execute(self, **kwargs) -> int:
+        """거래 가져오기 (CSV 파일)"""
+        try:
+            from_path = kwargs.get('from')
+            if not from_path:
+                print("[오류] -from <csv파일> 옵션이 필수입니다.")
+                return 1
+
+            imported, skipped = self.service.import_transactions(from_path)
+
+            print(f"[완료] {from_path} (imported={imported}, skipped={skipped})")
+            return 0
+        except Exception as e:
+            print(f"[오류] {str(e)}")
+            return 1
 ```
 
 **CSV 파일 형식**:
@@ -931,35 +891,31 @@ $ python -m budget_app import -from input.csv
   - `-from DATE -to DATE`: 기간별 내보내기
 - **출력**: 내보내기 완료 + 건수
 
-**실제 코드 구현** (`cli/commands/export_command.py`):
+**실제 코드 구현** (`cli/commands/export_command.py:ExportCommand.execute()`):
 ```python
-def cmd_export(self, parser) -> int:
+class ExportCommand(BaseCommand):
     """거래 내보내기 (CSV 파일)"""
-    try:
-        # -out <csv파일> 옵션 (필수)
-        out_path = parser.get('out')
-        if not out_path:  # out 옵션이 없으면 오류
-            print("[오류] -out <csv파일> 옵션이 필수입니다.")
+
+    @handle_exceptions
+    def execute(self, **kwargs) -> int:
+        """거래 내보내기 (CSV 파일)"""
+        try:
+            out_path = kwargs.get('out')
+            if not out_path:
+                print("[오류] -out <csv파일> 옵션이 필수입니다.")
+                return 1
+
+            month = kwargs.get('month')
+            from_date = kwargs.get('from')
+            to_date = kwargs.get('to')
+
+            count = self.service.export_transactions(out_path, month=month, from_date=from_date, to_date=to_date)
+
+            print(f"[완료] {out_path} ({count} records)")
+            return 0
+        except Exception as e:
+            print(f"[오류] {str(e)}")
             return 1
-
-        # 범위 옵션 추출 (월 또는 기간)
-        month = parser.get('month')           # -month YYYY-MM
-        from_date = parser.get('from')        # -from YYYY-MM-DD
-        to_date = parser.get('to')            # -to YYYY-MM-DD
-
-        # Service 계층에서 CSV 파일 내보내기
-        # @handle_exceptions에서 예외 처리:
-        # - 월/기간 형식 오류
-        # - 파일 쓰기 오류
-        # 반환값: 내보낸 거래 건수
-        count = self.service.export_transactions(out_path, month=month, from_date=from_date, to_date=to_date)
-        
-        # 완료 메시지
-        print(f"[완료] {out_path} ({count} records)")
-        return 0
-    except Exception as e:  # 예상 밖의 오류 처리
-        print(f"[오류] {str(e)}")
-        return 1
 ```
 
 **실행 흐름 (사용 예시)**:
@@ -1332,7 +1288,7 @@ CLI와 GUI는 동일한 `Service` 계층을 사용하므로, 비즈니스 로직
 def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
     """최신순 거래 스트리밍 (yield 사용)"""
     cursor = self.conn.cursor()
-    sql = 'SELECT * FROM transactions ORDER BY rowid DESC'
+    sql = 'SELECT * FROM transactions ORDER BY date DESC, id DESC'
     
     if limit:
         sql += f' LIMIT {limit}'
@@ -1392,7 +1348,7 @@ def search_transactions(
     sql = 'SELECT * FROM transactions'
     if conditions:
         sql += ' WHERE ' + ' AND '.join(conditions)
-    sql += ' ORDER BY rowid DESC'
+    sql += ' ORDER BY date DESC, id DESC'
     
     # 조건에 맞는 각 거래를 한 번에 하나씩 yield
     for row in cursor.execute(sql, params):
@@ -1401,15 +1357,15 @@ def search_transactions(
 
 **CLI에서 사용**:
 ```python
-# cli/cli_handler.py:cmd_list() (line 255-275)
-def cmd_list(self, parser) -> int:
-    """거래 목록 조회 (스트리밍 처리)"""
-    limit = int(parser.get('limit', 10))
-    transactions = self.service.get_transactions(limit=limit)
-    
-    # 제너레이터가 반환하는 거래를 하나씩 출력
-    for tx in transactions:
-        print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
+# cli/commands/list_command.py:ListCommand.execute()
+class ListCommand(BaseCommand):
+    def execute(self, limit: int = 10, **kwargs) -> int:
+        """거래 목록 조회 (스트리밍 처리)"""
+        limit = int(limit)
+        transactions = self.service.get_transactions(limit=limit)
+
+        for tx in transactions:
+            print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
 ```
 
 #### 메모리 효율성 비교
@@ -1459,21 +1415,21 @@ def measure_time(func: Callable) -> Callable:
     """함수 실행 시간 측정 (0.1초 이상일 때만 출력)"""
     @functools.wraps(func)
     def wrapper(*args, **kwargs) -> Any:
-        start = time.perf_counter()
+        start = time.time()
         result = func(*args, **kwargs)
-        elapsed = time.perf_counter() - start
+        elapsed = time.time() - start
         
-        if elapsed >= 0.1:  # 0.1초 이상일 때만 출력
-            print(f"[시간] {func.__name__}() 실행 시간: {elapsed:.2f}초")
+        if elapsed > 0.1:  # 0.1초 이상일 때만 출력
+            print(f"[시간] {func.__name__}: {elapsed:.3f}초")
         return result
     return wrapper
 ```
 
-**2. Service 계층에 데코레이터 적용**:
+**2. Service 계층 — 예외는 raise하고, Command 계층에서 처리**:
 ```python
-# service.py (line 55-97)
+# service.py — @handle_exceptions 없이 예외를 발생시키고,
+# 호출하는 Command의 try/except 또는 @handle_exceptions에서 처리
 
-@handle_exceptions  # 예외 → 사용자 메시지
 def add_transaction(
     self,
     date: str,
@@ -1533,8 +1489,8 @@ def search_transactions(
 
 | Before (데코레이터 없음) | After (데코레이터 적용) |
 |----------------------|----------------------|
-| `try/except` 블록이 모든 함수에 반복됨 | 데코레이터로 한 번만 정의 |
-| 예외 처리 로직이 비즈니스 로직과 뒤섞임 | 비즈니스 로직만 명확하게 |
+| `try/except` 블록이 모든 함수에 반복됨 | Command 계층에서 `@handle_exceptions`로 한 번 정의 |
+| 예외 처리 로직이 비즈니스 로직과 뒤섞임 | Service는 raise만, Command에서 사용자 메시지 변환 |
 | 시간 측정 코드가 함수마다 반복됨 | `@measure_time` 하나로 해결 |
 | 로그 출력이 모든 함수에 흩어져 있음 | 한 곳에서 일괄 관리 |
 
@@ -1669,40 +1625,40 @@ class AbstractRepository(ABC):
         pass
 ```
 
-**4. CLI 명령어 핸들러**:
+**4. CLI 명령어 핸들러 (Command 패턴)**:
 ```python
-# cli/cli_handler.py (line 17-52)
-from typing import Optional, List
+# cli/cli_handler.py — 라우터
 from ..service import BudgetService
-from ..models import Transaction
+from .commands import AddCommand, ListCommand, SearchCommand, ...
 
 class CLIHandler:
     def __init__(self, service: BudgetService):
-        self.service = service
-    
+        self.commands = {
+            'add': AddCommand(service),
+            'list': ListCommand(service),
+            'search': SearchCommand(service),
+            # ...
+        }
+
     def handle_command(self, argv: list) -> int:
-        """명령어 처리 (종료 코드: 0=성공, 1=오류)"""
-        ...
-        return 0
-    
-    def cmd_add(self) -> int:
-        """거래 추가"""
-        try:
-            tx_id: Optional[str] = self.service.add_transaction(...)
-            if tx_id:
-                print(f"[저장 완료] id={tx_id}")
-                return 0
-            else:
-                return 1
-        except Exception as e:
-            print(f"[오류] {str(e)}")
-            return 1
-    
-    def cmd_list(self, parser) -> int:
+        parser = parse_args(argv)
+        command = self.commands.get(parser.command)
+        if command:
+            options = dict(parser.args)
+            if parser.sub_command:
+                options['sub_command'] = parser.sub_command
+            return command.execute(**options)
+        return 1
+
+# cli/commands/list_command.py — 개별 명령어
+from typing import List
+from .base_command import BaseCommand
+
+class ListCommand(BaseCommand):
+    def execute(self, limit: int = 10, **kwargs) -> int:
         """거래 목록 조회"""
-        limit: int = int(parser.get('limit', 10))
+        limit = int(limit)
         transactions: List[Transaction] = self.service.get_transactions(limit=limit)
-        
         for tx in transactions:
             print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
         return 0
