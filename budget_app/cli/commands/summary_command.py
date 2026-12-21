@@ -6,6 +6,18 @@ from .base_command import BaseCommand
 class SummaryCommand(BaseCommand):
     """월별 요약 (수입/지출/잔액/예산/카테고리 TOP N)"""
 
+    def execute_interactive(self) -> int:
+        """대화형: 월과 TOP N을 입력받아 요약 조회"""
+        month = None
+        while not month:
+            month = input("조회할 월 (YYYY-MM): ").strip()
+            if not month:
+                print("[오류] 월은 필수입니다.")
+
+        top_input = input("카테고리 TOP 순위 (기본 5, 엔터 스킵): ").strip()
+        top = int(top_input) if top_input.isdigit() else 5
+        return self.execute(month=month, top=top)
+
     def execute(self, month: Optional[str] = None, top: int = 5, **kwargs) -> int:
         """월별 요약 (수입/지출/잔액/예산/카테고리 TOP N)"""
         try:

@@ -6,6 +6,29 @@ from .base_command import BaseCommand
 class SearchCommand(BaseCommand):
     """거래 검색 (다양한 조건으로 필터링)"""
 
+    def execute_interactive(self) -> int:
+        """대화형: 검색 조건을 단계별로 입력"""
+        print("검색 조건을 입력하세요 (엔터로 스킵하면 해당 조건 무시):\n")
+
+        from_date = input("  시작 날짜 (YYYY-MM-DD): ").strip() or None
+        to_date = input("  종료 날짜 (YYYY-MM-DD): ").strip() or None
+
+        categories = self.service.get_categories()
+        abbr_map = self._get_category_abbr_map()
+        print(f"  등록된 카테고리: {self._format_categories_with_abbr(categories)}")
+        category = input("  카테고리 (약자 가능): ").strip() or None
+
+        print("  타입: income(i) / expense(e)")
+        type_ = input("  타입: ").strip() or None
+
+        q = input("  메모 키워드: ").strip() or None
+        tag = input("  태그: ").strip() or None
+
+        return self.execute(
+            from_date=from_date, to_date=to_date,
+            category=category, type_=type_, q=q, tag=tag
+        )
+
     def execute(self,
                 from_date: Optional[str] = None,
                 to_date: Optional[str] = None,

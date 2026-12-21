@@ -7,6 +7,14 @@ from ...decorators import handle_exceptions
 class ImportCommand(BaseCommand):
     """거래 가져오기 (CSV 파일)"""
 
+    def execute_interactive(self) -> int:
+        """대화형: CSV 파일 경로 입력"""
+        from_path = input("가져올 CSV 파일 경로: ").strip()
+        if not from_path:
+            print("[오류] 파일 경로는 필수입니다.")
+            return 1
+        return self.execute(**{'from': from_path})
+
     @handle_exceptions
     def execute(self, **kwargs) -> int:
         """거래 가져오기 (CSV 파일)"""

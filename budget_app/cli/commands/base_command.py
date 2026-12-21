@@ -32,6 +32,10 @@ class BaseCommand(ABC):
         """
         pass
 
+    def execute_interactive(self) -> int:
+        """대화형 모드 실행 (기본: execute() 호출)"""
+        return self.execute()
+
     def _get_category_abbr_map(self) -> dict:
         """카테고리 약자 매핑 반환"""
         return self.CATEGORY_ABBR_MAP

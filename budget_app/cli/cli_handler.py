@@ -12,10 +12,22 @@ from .commands import (
 class CLIHandler:
     """CLI 명령어 라우터 (각 Command 객체로 위임)"""
 
+    MENU_ITEMS = [
+        ('add',      '거래 추가',       '새로운 수입/지출을 기록합니다'),
+        ('list',     '거래 목록',       '최근 거래 내역을 조회합니다'),
+        ('search',   '거래 검색',       '조건별로 거래를 검색합니다'),
+        ('summary',  '월별 요약',       '월별 수입/지출/예산 현황을 봅니다'),
+        ('budget',   '예산 설정',       '월별 예산을 설정합니다'),
+        ('category', '카테고리 관리',   '카테고리를 추가/조회/삭제합니다'),
+        ('update',   '거래 수정',       '기존 거래 내역을 수정합니다'),
+        ('delete',   '거래 삭제',       '거래 내역을 삭제합니다'),
+        ('import',   'CSV 가져오기',    'CSV 파일에서 거래를 가져옵니다'),
+        ('export',   'CSV 내보내기',    '거래를 CSV 파일로 내보냅니다'),
+    ]
+
     def __init__(self, service: BudgetService):
         """각 명령어 객체 생성 (팩토리 패턴)"""
         self.service = service
-        # 각 명령어 객체 생성 (Service 계층 주입)
         self.commands = {
             'add': AddCommand(service),
             'list': ListCommand(service),
@@ -29,16 +41,44 @@ class CLIHandler:
             'export': ExportCommand(service),
         }
 
+    def run_interactive(self) -> int:
+        """대화형 메뉴로 명령어 선택 및 실행"""
+        while True:
+            print("\n" + "=" * 50)
+            print("       가계부 - CLI 모드 (명령 선택)")
+            print("=" * 50)
+            for i, (_, label, desc) in enumerate(self.MENU_ITEMS, 1):
+                print(f"  {i:2d}. {label:14s}  {desc}")
+            print(f"   0. 종료")
+            print("-" * 50)
+
+            choice = input("\n실행할 명령 번호를 선택하세요 (0-10): ").strip()
+
+            if choice == '0':
+                print("\n프로그램을 종료합니다.")
+                return 0
+
+            if not choice.isdigit() or int(choice) < 1 or int(choice) > len(self.MENU_ITEMS):
+                print("[오류] 0~10 사이의 번호를 입력하세요.")
+                continue
+
+            idx = int(choice) - 1
+            cmd_name, label, _ = self.MENU_ITEMS[idx]
+            command = self.commands[cmd_name]
+
+            print(f"\n--- {label} ---")
+            command.execute_interactive()
+
+            input("\n[Enter]를 눌러 메뉴로 돌아갑니다...")
+
     def handle_command(self, argv: list) -> int:
         """명령어를 해당 Command 객체에 라우팅"""
         if not argv:
-            self.print_help()
-            return 0
+            return self.run_interactive()
 
         parser = parse_args(argv)
         command_name = parser.command
 
-        # 해당 Command 객체 조회
         command = self.commands.get(command_name)
         if command:
             options = dict(parser.args)
