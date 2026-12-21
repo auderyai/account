@@ -52,7 +52,6 @@ class BudgetService:
 
         return None
 
-    @handle_exceptions
     def add_transaction(
         self,
         date: str,
@@ -121,7 +120,6 @@ class BudgetService:
             tag=tag,
         ))
 
-    @handle_exceptions
     def update_transaction(
         self,
         tx_id: str,
@@ -161,7 +159,6 @@ class BudgetService:
 
         return self.repo.update_transaction(tx)
 
-    @handle_exceptions
     def delete_transaction(self, tx_id: str) -> bool:
         """거래 삭제"""
         tx = self.repo.get_transaction(tx_id)
@@ -171,7 +168,6 @@ class BudgetService:
 
     # ===== Category 관련 =====
 
-    @handle_exceptions
     def add_category(self, name: str) -> bool:
         """카테고리 추가"""
         if self.repo.category_exists(name):
@@ -197,7 +193,6 @@ class BudgetService:
 
         return all_categories
 
-    @handle_exceptions
     def delete_category(self, name: str) -> bool:
         """카테고리 삭제"""
         if not self.repo.category_exists(name):
@@ -208,7 +203,6 @@ class BudgetService:
 
     # ===== Budget 관련 =====
 
-    @handle_exceptions
     def set_budget(self, month: str, amount: int) -> bool:
         """예산 설정"""
         if not self._validate_month(month):
@@ -268,7 +262,6 @@ class BudgetService:
 
     # ===== Import/Export 관련 =====
 
-    @handle_exceptions
     def export_transactions(
         self,
         output_path: str,
@@ -298,7 +291,6 @@ class BudgetService:
 
         return len(transactions)
 
-    @handle_exceptions
     def import_transactions(self, input_path: str) -> Tuple[int, int]:
         """거래 가져오기 (CSV)"""
         import csv

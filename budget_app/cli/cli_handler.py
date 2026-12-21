@@ -41,8 +41,16 @@ class CLIHandler:
         # 해당 Command 객체 조회
         command = self.commands.get(command_name)
         if command:
-            # 파서에서 옵션 추출하여 execute() 호출
-            return command.execute(**parser.options)
+            options = dict(parser.args)
+            if parser.sub_command:
+                options['sub_command'] = parser.sub_command
+            if 'from' in options:
+                options['from_date'] = options['from']
+            if 'to' in options:
+                options['to_date'] = options['to']
+            if 'type' in options:
+                options['type_'] = options['type']
+            return command.execute(**options)
         elif command_name in ['-help', '--help', 'help']:
             self.print_help()
             return 0
