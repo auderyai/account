@@ -5,7 +5,7 @@ Python 표준 라이브러리만을 사용한 하이브리드 가계부 애플�
 
 ## 🎯 주요 특징
 
-- **CLI 모드**: 터미널에서 명령어 기반 입력
+- **CLI 모드**: 터미널에서 명령어 기반 입력 + **대화형 메뉴 선택** (번호로 명령 선택, 단계별 진행)
 - **GUI 모드**: tkinter 기반 메뉴 인터페이스
 - **하이브리드 모드**: GUI + CLI 양방향 동기화
 - **SQLite + CSV 듀얼 저장**: 주 저장소(SQLite) + 백업(CSV)
@@ -107,7 +107,485 @@ GUI 창 + CLI 패널 동시 실행, 양방향 동기화
 python -m budget_app
 ```
 
-메뉴에서 모드 선택 (CLI/GUI/하이브리드)
+실행하면 모드 선택 화면이 나타납니다:
+```
+=== 실행 모드 선택 ===
+1. CLI 모드 (명령줄)
+2. GUI 모드 (메뉴)
+3. 하이브리드 모드 (GUI + CLI)
+
+선택 (1-3): 
+```
+
+**1번(CLI 모드)을 선택하면 대화형 명령 선택 메뉴**가 표시되어, 명령어를 몰라도 번호만 선택하면 단계별로 진행할 수 있습니다.
+
+---
+
+## 🖥️ 대화형 CLI 메뉴 (Interactive CLI Mode)
+
+### 개요
+
+CLI 모드를 대화형으로 선택하면, **10개 명령어를 번호로 선택**할 수 있는 메뉴가 반복 표시됩니다.
+각 명령어는 필요한 옵션을 **단계별로 안내**하므로, 사용자가 명령어 문법을 외울 필요가 없습니다.
+
+```
+==================================================
+       가계부 - CLI 모드 (명령 선택)
+==================================================
+   1. 거래 추가           새로운 수입/지출을 기록합니다
+   2. 거래 목록           최근 거래 내역을 조회합니다
+   3. 거래 검색           조건별로 거래를 검색합니다
+   4. 월별 요약           월별 수입/지출/예산 현황을 봅니다
+   5. 예산 설정           월별 예산을 설정합니다
+   6. 카테고리 관리         카테고리를 추가/조회/삭제합니다
+   7. 거래 수정           기존 거래 내역을 수정합니다
+   8. 거래 삭제           거래 내역을 삭제합니다
+   9. CSV 가져오기        CSV 파일에서 거래를 가져옵니다
+  10. CSV 내보내기        거래를 CSV 파일로 내보냅니다
+   0. 종료
+--------------------------------------------------
+
+실행할 명령 번호를 선택하세요 (0-10): 
+```
+
+**동작 흐름**:
+1. 사용자가 번호(1~10)를 입력하면 해당 명령의 `execute_interactive()` 실행
+2. 각 명령어가 필요한 옵션을 **단계별로 질문** (엔터로 스킵 가능)
+3. 명령 실행 후 결과 출력
+4. `[Enter]`를 누르면 메뉴로 복귀
+5. `0`을 입력하면 프로그램 종료
+
+### 설계 원칙: 이중 실행 모드 (Direct + Interactive)
+
+| 모드 | 실행 방법 | 대상 사용자 |
+|------|-----------|-------------|
+| **직접 실행** | `python -m budget_app search -category food` | 명령어를 아는 사용자 |
+| **대화형 실행** | `python -m budget_app` → 1번 → 3번(검색) → 단계별 입력 | 명령어를 모르는 사용자 |
+
+두 모드 모두 동일한 `execute()` 메서드를 호출하므로, 결과가 완전히 동일합니다.
+
+---
+
+### 🔧 대화형 메뉴 구현 코드
+
+#### 1. CLIHandler.run_interactive() — 메뉴 루프
+
+**파일**: `cli/cli_handler.py`
+
+`handle_command(argv=[])`가 호출되면 (인자 없이 CLI 모드 진입 시) `run_interactive()`를 호출합니다.
+
+```python
+class CLIHandler:
+    """CLI 명령어 라우터 (각 Command 객체로 위임)"""
+
+    # 메뉴 항목 정의: (명령어 키, 화면 표시명, 설명)
+    MENU_ITEMS = [
+        ('add',      '거래 추가',       '새로운 수입/지출을 기록합니다'),
+        ('list',     '거래 목록',       '최근 거래 내역을 조회합니다'),
+        ('search',   '거래 검색',       '조건별로 거래를 검색합니다'),
+        ('summary',  '월별 요약',       '월별 수입/지출/예산 현황을 봅니다'),
+        ('budget',   '예산 설정',       '월별 예산을 설정합니다'),
+        ('category', '카테고리 관리',   '카테고리를 추가/조회/삭제합니다'),
+        ('update',   '거래 수정',       '기존 거래 내역을 수정합니다'),
+        ('delete',   '거래 삭제',       '거래 내역을 삭제합니다'),
+        ('import',   'CSV 가져오기',    'CSV 파일에서 거래를 가져옵니다'),
+        ('export',   'CSV 내보내기',    '거래를 CSV 파일로 내보냅니다'),
+    ]
+
+    def run_interactive(self) -> int:
+        """대화형 메뉴로 명령어 선택 및 실행 (무한 루프)"""
+        while True:
+            # ===== 메뉴 출력 =====
+            print("\n" + "=" * 50)
+            print("       가계부 - CLI 모드 (명령 선택)")
+            print("=" * 50)
+            for i, (_, label, desc) in enumerate(self.MENU_ITEMS, 1):
+                print(f"  {i:2d}. {label:14s}  {desc}")
+            print(f"   0. 종료")
+            print("-" * 50)
+
+            # ===== 사용자 입력 =====
+            choice = input("\n실행할 명령 번호를 선택하세요 (0-10): ").strip()
+
+            if choice == '0':
+                print("\n프로그램을 종료합니다.")
+                return 0
+
+            # ===== 입력 검증 =====
+            if not choice.isdigit() or int(choice) < 1 or int(choice) > len(self.MENU_ITEMS):
+                print("[오류] 0~10 사이의 번호를 입력하세요.")
+                continue
+
+            # ===== 선택한 명령어 실행 =====
+            idx = int(choice) - 1
+            cmd_name, label, _ = self.MENU_ITEMS[idx]
+            command = self.commands[cmd_name]
+
+            print(f"\n--- {label} ---")
+            command.execute_interactive()  # 각 Command의 대화형 메서드 호출
+
+            input("\n[Enter]를 눌러 메뉴로 돌아갑니다...")
+
+    def handle_command(self, argv: list) -> int:
+        """명령어를 해당 Command 객체에 라우팅"""
+        if not argv:
+            return self.run_interactive()  # 인자 없으면 대화형 메뉴
+        # ... (기존 직접 실행 로직)
+```
+
+**핵심 설계**:
+- `MENU_ITEMS` 리스트로 메뉴 항목을 데이터로 관리 → 번호/라벨/설명을 한 곳에서 유지
+- `while True` 무한 루프로 명령 실행 후 메뉴로 복귀
+- `execute_interactive()` 호출 → 각 명령어의 대화형 로직으로 위임 (다형성)
+
+---
+
+#### 2. BaseCommand.execute_interactive() — 기본 메서드
+
+**파일**: `cli/commands/base_command.py`
+
+모든 명령어의 부모 클래스에 `execute_interactive()` 기본 구현을 제공합니다.
+이미 대화형인 명령어(add 등)는 오버라이드 없이 `execute()`를 그대로 호출합니다.
+
+```python
+class BaseCommand(ABC):
+    """모든 명령어가 상속하는 기본 클래스"""
+
+    @abstractmethod
+    def execute(self, **kwargs) -> int:
+        """명령어 실행 (서브클래스에서 구현)"""
+        pass
+
+    def execute_interactive(self) -> int:
+        """대화형 모드 실행 (기본: execute() 호출)
+        
+        대화형 입력이 필요한 명령어는 이 메서드를 오버라이드하여
+        사용자에게 단계별로 옵션을 질문한 후 execute()를 호출합니다.
+        이미 대화형인 add 같은 명령어는 오버라이드 없이 그대로 사용합니다.
+        """
+        return self.execute()
+```
+
+**패턴**: Template Method 패턴 — 기본 동작을 부모에 두고, 필요한 서브클래스만 오버라이드
+
+---
+
+#### 3. 각 명령어별 execute_interactive() 구현
+
+##### 📋 ListCommand — 거래 목록 (대화형)
+
+**파일**: `cli/commands/list_command.py`
+
+```python
+class ListCommand(BaseCommand):
+    """거래 목록 조회 (스트리밍 처리)"""
+
+    def execute_interactive(self) -> int:
+        """대화형: 조회 건수를 입력받아 목록 조회"""
+        limit_input = input("조회할 건수 (기본 10, 엔터 스킵): ").strip()
+        limit = int(limit_input) if limit_input.isdigit() else 10
+        return self.execute(limit=limit)
+```
+
+**동작**: 엔터만 누르면 기본값 10으로 조회, 숫자 입력 시 해당 건수만큼 조회
+
+##### 🔍 SearchCommand — 거래 검색 (대화형)
+
+**파일**: `cli/commands/search_command.py`
+
+```python
+class SearchCommand(BaseCommand):
+    """거래 검색 (다양한 조건으로 필터링)"""
+
+    def execute_interactive(self) -> int:
+        """대화형: 검색 조건을 단계별로 입력"""
+        print("검색 조건을 입력하세요 (엔터로 스킵하면 해당 조건 무시):\n")
+
+        from_date = input("  시작 날짜 (YYYY-MM-DD): ").strip() or None
+        to_date = input("  종료 날짜 (YYYY-MM-DD): ").strip() or None
+
+        # 등록된 카테고리를 약자와 함께 표시하여 선택 도움
+        categories = self.service.get_categories()
+        abbr_map = self._get_category_abbr_map()
+        print(f"  등록된 카테고리: {self._format_categories_with_abbr(categories)}")
+        category = input("  카테고리 (약자 가능): ").strip() or None
+
+        print("  타입: income(i) / expense(e)")
+        type_ = input("  타입: ").strip() or None
+
+        q = input("  메모 키워드: ").strip() or None
+        tag = input("  태그: ").strip() or None
+
+        return self.execute(
+            from_date=from_date, to_date=to_date,
+            category=category, type_=type_, q=q, tag=tag
+        )
+```
+
+**동작**: 6가지 검색 조건을 순서대로 질문, 엔터로 스킵 시 해당 조건 무시 (AND 결합)
+
+##### 📊 SummaryCommand — 월별 요약 (대화형)
+
+**파일**: `cli/commands/summary_command.py`
+
+```python
+class SummaryCommand(BaseCommand):
+    """월별 요약 (수입/지출/잔액/예산/카테고리 TOP N)"""
+
+    def execute_interactive(self) -> int:
+        """대화형: 월과 TOP N을 입력받아 요약 조회"""
+        month = None
+        while not month:  # 필수 입력 — 빈 값 허용하지 않음
+            month = input("조회할 월 (YYYY-MM): ").strip()
+            if not month:
+                print("[오류] 월은 필수입니다.")
+
+        top_input = input("카테고리 TOP 순위 (기본 5, 엔터 스킵): ").strip()
+        top = int(top_input) if top_input.isdigit() else 5
+        return self.execute(month=month, top=top)
+```
+
+**동작**: 월은 필수(반복 입력), TOP N은 선택(기본 5)
+
+##### 💰 BudgetCommand — 예산 설정 (대화형)
+
+**파일**: `cli/commands/budget_command.py`
+
+```python
+class BudgetCommand(BaseCommand):
+    """예산 설정 (월별 예산액 저장)"""
+
+    def execute_interactive(self) -> int:
+        """대화형: 월과 금액을 입력받아 예산 설정"""
+        month = None
+        while not month:  # 필수 — 반복 입력
+            month = input("예산 설정 월 (YYYY-MM): ").strip()
+            if not month:
+                print("[오류] 월은 필수입니다.")
+
+        amount = None
+        while not amount:  # 필수 — 양수 검증
+            amount_input = input("예산 금액 (원): ").strip()
+            if amount_input.isdigit() and int(amount_input) > 0:
+                amount = amount_input
+            else:
+                print("[오류] 양수 숫자를 입력하세요.")
+
+        # sub_command='set'을 자동으로 전달
+        return self.execute(sub_command='set', month=month, amount=amount)
+```
+
+**동작**: 사용자가 `budget set -month ... -amount ...` 문법을 몰라도, 월과 금액만 입력하면 됨
+
+##### 📁 CategoryCommand — 카테고리 관리 (대화형)
+
+**파일**: `cli/commands/category_command.py`
+
+```python
+class CategoryCommand(BaseCommand):
+    """카테고리 관리 (add/list/remove)"""
+
+    def execute_interactive(self) -> int:
+        """대화형: 서브 명령 선택"""
+        print("  1. 카테고리 추가")
+        print("  2. 카테고리 목록")
+        print("  3. 카테고리 삭제")
+        choice = input("\n선택 (1-3): ").strip()
+        sub_map = {'1': 'add', '2': 'list', '3': 'remove'}
+        sub_command = sub_map.get(choice)
+        if not sub_command:
+            print("[오류] 1~3 사이의 번호를 입력하세요.")
+            return 1
+        return self.execute(sub_command=sub_command)
+```
+
+**동작**: `category add/list/remove` 서브 명령을 번호로 선택
+
+##### ✏️ UpdateCommand — 거래 수정 (대화형)
+
+**파일**: `cli/commands/update_command.py`
+
+```python
+class UpdateCommand(BaseCommand):
+    """거래 수정 (옵션 기반)"""
+
+    def execute_interactive(self) -> int:
+        """대화형: 거래 ID와 수정할 필드를 단계별로 입력"""
+        # 최근 거래 5건을 보여줘서 ID 선택을 도움
+        print("최근 거래 목록:")
+        transactions = self.service.get_transactions(limit=5)
+        if transactions:
+            for tx in transactions:
+                print(f"  {tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>10,}")
+        print()
+
+        tx_id = input("수정할 거래 ID (예: TX-000001): ").strip()
+        if not tx_id:
+            print("[오류] 거래 ID는 필수입니다.")
+            return 1
+
+        # 수정할 필드를 단계별로 입력 (엔터 스킵 = 기존 값 유지)
+        print("\n수정할 필드를 입력하세요 (엔터로 스킵하면 기존 값 유지):")
+        date = input("  날짜 (YYYY-MM-DD): ").strip() or None
+        print("  타입: income(i) / expense(e)")
+        type_ = input("  타입: ").strip() or None
+
+        categories = self.service.get_categories()
+        print(f"  등록된 카테고리: {self._format_categories_with_abbr(categories)}")
+        category = input("  카테고리 (약자 가능): ").strip() or None
+
+        amount = input("  금액: ").strip() or None
+        memo = input("  메모: ").strip() or None
+        tags = input("  태그 (쉼표 구분): ").strip() or None
+
+        return self.execute(
+            id=tx_id, date=date, type_=type_,
+            category=category, amount=amount, memo=memo, tags=tags
+        )
+```
+
+**동작**: 최근 거래 5건을 먼저 보여줘서 ID를 쉽게 선택, 각 필드를 엔터로 스킵 가능
+
+##### 🗑️ DeleteCommand — 거래 삭제 (대화형)
+
+**파일**: `cli/commands/delete_command.py`
+
+```python
+class DeleteCommand(BaseCommand):
+    """거래 삭제"""
+
+    def execute_interactive(self) -> int:
+        """대화형: 거래 목록을 보여주고 삭제할 ID 입력"""
+        # 최근 거래 5건 표시
+        print("최근 거래 목록:")
+        transactions = self.service.get_transactions(limit=5)
+        if transactions:
+            for tx in transactions:
+                print(f"  {tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>10,}")
+        print()
+
+        tx_id = input("삭제할 거래 ID (예: TX-000001): ").strip()
+        if not tx_id:
+            print("[오류] 거래 ID는 필수입니다.")
+            return 1
+
+        # 삭제 전 확인 (안전장치)
+        confirm = input(f"'{tx_id}'를 삭제하시겠습니까? (y/n): ").strip().lower()
+        if confirm not in ['y', 'yes']:
+            print("[취소] 삭제가 취소되었습니다.")
+            return 0
+        return self.execute(id=tx_id)
+```
+
+**동작**: 거래 목록 표시 → ID 입력 → 삭제 전 확인(y/n) → 실행
+
+##### 📥 ImportCommand — CSV 가져오기 (대화형)
+
+**파일**: `cli/commands/import_command.py`
+
+```python
+class ImportCommand(BaseCommand):
+    """거래 가져오기 (CSV 파일)"""
+
+    def execute_interactive(self) -> int:
+        """대화형: CSV 파일 경로 입력"""
+        from_path = input("가져올 CSV 파일 경로: ").strip()
+        if not from_path:
+            print("[오류] 파일 경로는 필수입니다.")
+            return 1
+        return self.execute(**{'from': from_path})
+```
+
+**동작**: 파일 경로만 입력하면 가져오기 실행
+
+##### 📤 ExportCommand — CSV 내보내기 (대화형)
+
+**파일**: `cli/commands/export_command.py`
+
+```python
+class ExportCommand(BaseCommand):
+    """거래 내보내기 (CSV 파일)"""
+
+    def execute_interactive(self) -> int:
+        """대화형: 내보내기 옵션을 단계별로 입력"""
+        out_path = input("내보낼 CSV 파일 경로 (예: export.csv): ").strip()
+        if not out_path:
+            print("[오류] 파일 경로는 필수입니다.")
+            return 1
+
+        # 범위 선택 메뉴
+        print("\n범위를 선택하세요:")
+        print("  1. 전체 내보내기")
+        print("  2. 월별 내보내기")
+        print("  3. 기간별 내보내기")
+        choice = input("\n선택 (1-3): ").strip()
+
+        opts = {'out': out_path}
+        if choice == '2':
+            month = input("월 (YYYY-MM): ").strip()
+            if month:
+                opts['month'] = month
+        elif choice == '3':
+            from_date = input("시작 날짜 (YYYY-MM-DD): ").strip()
+            to_date = input("종료 날짜 (YYYY-MM-DD): ").strip()
+            if from_date:
+                opts['from'] = from_date
+            if to_date:
+                opts['to'] = to_date
+
+        return self.execute(**opts)
+```
+
+**동작**: 파일 경로 → 범위 선택(전체/월별/기간별) → 필요한 추가 옵션 입력
+
+---
+
+### 🔄 대화형 ↔ 직접 실행 흐름 비교
+
+```
+[ 직접 실행 ]
+python -m budget_app search -category food -from 2026-12-01
+    ↓
+CLIHandler.handle_command(argv)
+    ↓
+SearchCommand.execute(category='food', from_date='2026-12-01')
+    ↓
+결과 출력
+
+
+[ 대화형 실행 ]
+python -m budget_app → 1번(CLI) → 3번(검색)
+    ↓
+CLIHandler.run_interactive()
+    ↓
+SearchCommand.execute_interactive()
+    ├── input("시작 날짜"): 2026-12-01
+    ├── input("카테고리"): food
+    └── (나머지 엔터 스킵)
+    ↓
+SearchCommand.execute(category='food', from_date='2026-12-01')
+    ↓
+결과 출력
+```
+
+**핵심**: `execute_interactive()`는 사용자 입력을 모은 후 `execute()`를 호출하므로, 비즈니스 로직은 하나만 유지됩니다.
+
+---
+
+### 📊 명령어별 대화형 입력 항목 요약
+
+| # | 명령어 | 대화형 입력 항목 | 필수 항목 | 선택 항목 (엔터 스킵) |
+|---|--------|-----------------|-----------|----------------------|
+| 1 | add | 날짜(년/월/일), 타입, 카테고리, 금액, 메모, 태그, 확인 | 날짜, 타입, 카테고리, 금액 | 메모, 태그 |
+| 2 | list | 조회 건수 | - | 조회 건수 (기본 10) |
+| 3 | search | 시작일, 종료일, 카테고리, 타입, 메모 키워드, 태그 | - | 모두 선택 |
+| 4 | summary | 월(YYYY-MM), TOP N | 월 | TOP N (기본 5) |
+| 5 | budget | 월(YYYY-MM), 금액 | 월, 금액 | - |
+| 6 | category | 서브 명령(1.추가/2.목록/3.삭제) | 서브 명령 | - |
+| 7 | update | 거래 ID, 날짜, 타입, 카테고리, 금액, 메모, 태그 | 거래 ID | 나머지 모두 |
+| 8 | delete | 거래 ID, 삭제 확인(y/n) | 거래 ID | - |
+| 9 | import | CSV 파일 경로 | 파일 경로 | - |
+| 10 | export | 파일 경로, 범위(전체/월별/기간별), 월 또는 시작·종료일 | 파일 경로 | 범위 옵션 |
 
 ---
 
