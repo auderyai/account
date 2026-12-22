@@ -110,8 +110,8 @@ class BudgetService:
         query: Optional[str] = None,
         tag: Optional[str] = None,
     ) -> List[Transaction]:
-        """거래 검색"""
-        return list(self.repo.search_transactions(
+        """거래 검색 (최신순 정렬)"""
+        results = list(self.repo.search_transactions(
             from_date=from_date,
             to_date=to_date,
             category=category,
@@ -119,6 +119,8 @@ class BudgetService:
             query=query,
             tag=tag,
         ))
+        results.sort(key=lambda x: (x.date, x.id), reverse=True)
+        return results
 
     def update_transaction(
         self,

@@ -952,7 +952,7 @@ def process_queue():
 ## ⚡ 성능 최적화
 
 - **인덱싱**: SQLite에서 date, category, type 인덱싱 (빠른 검색)
-- **스트리밍**: 대용량 CSV도 메모리에 한 번에 로드하지 않음
+- **스트리밍**: CSV 순차 yield 경로로 집계 시 메모리 절감
 - **캐싱**: 카테고리 목록은 메모리에 캐시 가능
 - **쿼리 최적화**: WHERE절로 조건 필터링
 
@@ -963,23 +963,79 @@ def process_queue():
 | 작업 | SQLite (주 저장소) | CSV (백업) | 병목 원인 |
 |------|-------------------|-----------|----------|
 | **전체 조회** (`list`) | `ORDER BY + LIMIT` → DB가 처리, 빠름 | 전체 로드 → 메모리 정렬 → 느림 | CSV는 정렬 기능 없음 |
-| **조건 검색** (`search`) | `WHERE + INDEX` → 인덱스 활용 | 전체 순회 + 필터링 | CSV는 인덱스 없음 |
-| **월별 조회** (`summary`) | `WHERE date >= ? AND date < ?` | 전체 순회 + 날짜 비교 | 동일 |
+| **조건 검색** (`search`) | `WHERE + INDEX` → 인덱스 활용 | 순차 yield + 필터링 | CSV는 인덱스 없음 |
+| **월별 집계** (`summary`) | `WHERE date >= ? AND date < ?` | **순차 yield** (전체 적재 없음) | — |
 | **추가** (`add`) | `INSERT` 1건 → ~1ms | `append` 1줄 → ~1ms | 양쪽 모두 빠름 |
 | **수정/삭제** | `UPDATE/DELETE` 1건 → ~1ms | 전체 재작성 → 느림 | CSV 행 단위 수정 불가 |
 
-#### 제너레이터 메모리 비교 (10만 건 기준)
+#### CSV 스트리밍 경로: 전체 로드 vs 순차 yield
 
-| 소비 방식 | 메모리 사용 | 사용처 |
-|----------|------------|--------|
-| `list(generator)` — 전체 리스트 변환 | ~50MB (10만 × ~500Byte/건) | `list`, `search`, `export` |
-| `for tx in generator` — 한 건씩 소비 | ~500Byte (1건만 유지) | `summary`, `budget` 집계 |
+CSV 파일은 인덱스와 정렬 기능이 없으므로, **정렬이 필요한 경우**와 **불필요한 경우**를 분리합니다:
+
+| 메서드 | 정렬 필요 | 방식 | 메모리 (10만 건) |
+|--------|----------|------|-----------------|
+| `stream_transactions()` | O (최신순 출력) | 전체 로드 → 정렬 → yield | ~50MB |
+| `stream_forward()` | X (집계/카운트) | **순차 yield (1건씩)** | ~500Byte |
+| `search_transactions()` | X (정렬은 Service에서) | **순차 yield (필터만)** | ~500Byte |
+| `get_month_transactions()` | X (집계 용도) | **순차 yield (필터만)** | ~500Byte |
+
+```python
+# csv_repo.py — 순차 yield (전체 적재 없음, 메모리 절감)
+def stream_forward(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
+    """파일 순서 그대로 1건씩 yield — 집계 용도"""
+    count = 0
+    with open(self.transactions_csv, 'r', newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            if limit and count >= limit:
+                break
+            yield Transaction.from_dict(row)   # 1건 변환 → 즉시 반환
+            count += 1
+
+# csv_repo.py — 월별 조회도 순차 yield (정렬 없이 필터만)
+def get_month_transactions(self, month: str) -> Generator[Transaction, None, None]:
+    """월별 거래 조회 — 집계 용도, 순차 yield"""
+    with open(self.transactions_csv, 'r', newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            tx = Transaction.from_dict(row)
+            if from_date <= tx.date < to_date:
+                yield tx                       # 조건 맞으면 즉시 반환
+
+# csv_repo.py — 검색도 순차 yield (정렬은 Service 계층에서 처리)
+def search_transactions(self, ...) -> Generator[Transaction, None, None]:
+    """필터만 적용, 순차 yield"""
+    with open(self.transactions_csv, 'r', newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            tx = Transaction.from_dict(row)
+            if from_date and tx.date < from_date:
+                continue
+            # ... 필터 조건 ...
+            yield tx                           # 조건 맞으면 즉시 반환
+```
+
+#### 메모리 비교 (10만 건 기준)
+
+```
+Before (전체 로드 후 정렬):
+  stream_transactions()     → transactions = [tx1, ..., tx100000] → 정렬 → yield
+  search_transactions()     → results = [tx1, ..., txN] → 정렬 → yield
+  get_month_transactions()  → transactions = [tx1, ..., txN] → 정렬 → yield
+  메모리: 10만 × ~500Byte = ~50MB
+
+After (순차 yield 경로 추가):
+  stream_forward()          → 1건 읽기 → yield → 1건 읽기 → yield → ...
+  search_transactions()     → 1건 읽기 → 필터 → yield → ...
+  get_month_transactions()  → 1건 읽기 → 날짜 비교 → yield → ...
+  메모리: 1건 × ~500Byte = ~500Byte (10만 배 절감)
+```
 
 #### 구조적 한계와 대응
 
 | 한계 | 원인 | 현재 대응 |
 |------|------|----------|
-| CSV 조회 성능 | 인덱스 없음, 전체 순회 필수 | SQLite를 주 저장소로 사용, CSV는 백업 전용 |
+| CSV 정렬 조회 | 인덱스 없음, 전체 로드 필수 | SQLite를 주 저장소로 사용, CSV는 백업 전용 |
 | CSV 수정/삭제 속도 | 전체 재작성 필요 (10만 건 → ~200ms) | 원자적 임시 파일 교체로 안전성 확보 |
 | `list()` 변환 메모리 | 10만 건 전부 메모리에 올림 | `LIMIT` 옵션으로 조회 건수 제한 (기본 10건) |
 | `_generate_transaction_id()` | 전체 순회로 최대 ID 탐색 | 10만 건 이상 시 병목, 별도 시퀀스 테이블 고려 필요 |
@@ -987,6 +1043,7 @@ def process_queue():
 > **설계 판단**: 이 프로젝트는 개인 가계부로 10만 건 이내를 가정합니다.
 > SQLite의 `ORDER BY + LIMIT + INDEX`로 대부분의 조회가 ~10ms 이내에 완료되며,
 > CSV는 Dual Write 패턴의 **백업 역할**이므로 조회 성능은 중요하지 않습니다.
+> 집계(summary, budget)에서는 순차 yield로 전체 적재 없이 처리합니다.
 
 ---
 

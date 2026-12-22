@@ -55,16 +55,26 @@ class CSVRepository(AbstractRepository):
                     return Transaction.from_dict(row)
         return None
 
+    def stream_forward(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
+        """순차 스트리밍 (파일 순서 그대로, 정렬 없음, 메모리 절감)
+        집계(합계, 카운트 등) 용도로 사용 — 정렬이 필요 없는 경우"""
+        count = 0
+        with open(self.transactions_csv, 'r', newline='', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                if limit and count >= limit:
+                    break
+                yield Transaction.from_dict(row)
+                count += 1
+
     def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
-        """거래 스트리밍 (최신순)"""
-        # 모든 거래를 메모리에 로드해서 정렬
+        """거래 스트리밍 (최신순 — 정렬 필요하므로 전체 로드)"""
         transactions = []
         with open(self.transactions_csv, 'r', newline='', encoding='utf-8') as f:
             reader = csv.DictReader(f)
             for row in reader:
                 transactions.append(Transaction.from_dict(row))
 
-        # 최신순으로 정렬
         transactions.sort(key=lambda x: (x.date, x.id), reverse=True)
 
         count = 0
@@ -83,14 +93,12 @@ class CSVRepository(AbstractRepository):
         query: Optional[str] = None,
         tag: Optional[str] = None,
     ) -> Generator[Transaction, None, None]:
-        """거래 검색"""
-        results = []
+        """거래 검색 (순차 yield — 필터만 적용, 정렬은 호출자가 처리)"""
         with open(self.transactions_csv, 'r', newline='', encoding='utf-8') as f:
             reader = csv.DictReader(f)
             for row in reader:
                 tx = Transaction.from_dict(row)
 
-                # 필터 조건 확인
                 if from_date and tx.date < from_date:
                     continue
                 if to_date and tx.date > to_date:
@@ -104,12 +112,7 @@ class CSVRepository(AbstractRepository):
                 if tag and (not tx.tags or tag not in tx.tags):
                     continue
 
-                results.append(tx)
-
-        # 최신순 정렬
-        results.sort(key=lambda x: (x.date, x.id), reverse=True)
-        for tx in results:
-            yield tx
+                yield tx
 
     def _atomic_rewrite(self, rows: list[dict]) -> None:
         """임시 파일에 작성 후 원자적으로 기존 파일 교체"""
@@ -166,7 +169,7 @@ class CSVRepository(AbstractRepository):
         return found
 
     def get_month_transactions(self, month: str) -> Generator[Transaction, None, None]:
-        """월별 거래 조회"""
+        """월별 거래 조회 (순차 yield — 집계 용도, 정렬 불필요)"""
         from_date = f'{month}-01'
         year, month_num = map(int, month.split('-'))
         if month_num == 12:
@@ -176,16 +179,10 @@ class CSVRepository(AbstractRepository):
 
         with open(self.transactions_csv, 'r', newline='', encoding='utf-8') as f:
             reader = csv.DictReader(f)
-            transactions = []
             for row in reader:
                 tx = Transaction.from_dict(row)
                 if from_date <= tx.date < to_date:
-                    transactions.append(tx)
-
-        # 최신순 정렬
-        transactions.sort(key=lambda x: (x.date, x.id), reverse=True)
-        for tx in transactions:
-            yield tx
+                    yield tx
 
     # ===== Category 메서드 =====
 
