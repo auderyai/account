@@ -3,6 +3,987 @@
 Python 표준 라이브러리만을 사용한 하이브리드 가계부 애플리케이션입니다.
 **CLI, GUI, 하이브리드 3가지 모드**를 지원하며, SQLite + CSV 듀얼 저장으로 데이터 안전성을 보장합니다.
 
+## 🏗️ 프로젝트 구조 (모듈화)
+
+```
+budget_app/
+├── __init__.py                 # 패키지 초기화
+├── __main__.py                 # CLI 진입점
+├── models.py                   # 데이터 모델 (Transaction, Category, Budget)
+├── decorators.py               # 공통 데코레이터 (@handle_exceptions, @measure_time)
+├── service.py                  # 비즈니스 로직 (CLI + GUI 공유)
+├── modes.py                    # 실행 모드 (CLI/GUI/하이브리드)
+├── cli/                        # CLI 모듈
+│   ├── __init__.py
+│   ├── parser.py              # 명령줄 옵션 파서
+│   ├── cli_handler.py         # ✨ 명령어 라우터 (85줄)
+│   └── commands/              # 🆕 개별 명령어 모듈
+│       ├── __init__.py        # 패키지 초기화 & 모든 명령어 export
+│       ├── base_command.py    # 모든 명령어가 상속하는 기본 클래스
+│       ├── add_command.py     # 1️⃣ 거래 추가 (170줄)
+│       ├── list_command.py    # 2️⃣ 거래 목록 (20줄)
+│       ├── search_command.py  # 3️⃣ 거래 검색 (40줄)
+│       ├── summary_command.py # 4️⃣ 월별 요약 (35줄)
+│       ├── budget_command.py  # 5️⃣ 예산 설정 (18줄)
+│       ├── category_command.py # 6️⃣ 카테고리 관리 (25줄)
+│       ├── update_command.py  # 7️⃣ 거래 수정 (44줄)
+│       ├── delete_command.py  # 8️⃣ 거래 삭제 (17줄)
+│       ├── import_command.py  # 9️⃣ CSV 가져오기 (14줄)
+│       └── export_command.py  # 🔟 CSV 내보내기 (18줄)
+├── gui/                        # GUI 모듈 (tkinter)
+│   ├── __init__.py
+│   └── gui_app.py             # GUI 메인 애플리케이션
+└── repository/                 # 저장소 (SQLite + CSV)
+    ├── __init__.py
+    ├── abstract.py            # 추상 베이스 클래스
+    ├── sqlite_repo.py         # SQLite 구현
+    └── csv_repo.py            # CSV 구현
+
+data/                           # 데이터 저장 폴더 (자동 생성)
+├── budget.db                  # SQLite
+├── transactions.csv           # 거래 백업
+├── categories.csv             # 카테고리 백업
+└── budgets.csv                # 예산 백업
+```
+
+### 📂 명령어별 모듈화의 이점
+
+**Before (모듈화 전)**:
+```python
+# cli_handler.py (770줄)
+class CLIHandler:
+    def cmd_add(self): ...       # 170줄
+    def cmd_list(self): ...      # 20줄
+    def cmd_search(self): ...    # 40줄
+    def cmd_summary(self): ...   # 35줄
+    # ... 나머지 6개 명령어
+    # 공통 기능 중복 (약자 변환, 포맷팅)
+```
+
+**After (모듈화 후)**:
+```python
+# cli_handler.py (85줄 - 라우터만)
+class CLIHandler:
+    def __init__(self, service):
+        self.commands = {
+            'add': AddCommand(service),
+            'list': ListCommand(service),
+            'search': SearchCommand(service),
+            # ... 나머지 명령어
+        }
+    
+    def handle_command(self, argv):
+        # 명령어를 해당 Command 객체에 라우팅
+        return self.commands[cmd].execute(**options)
+
+# commands/base_command.py (공통 기능)
+class BaseCommand(ABC):
+    # 약자 매핑, 포맷팅, 검증 등 공통 기능
+    CATEGORY_ABBR_MAP = {...}
+    TYPE_ABBR_MAP = {'i': 'income', 'e': 'expense'}
+    
+    @abstractmethod
+    def execute(self, **kwargs) -> int:
+        pass
+
+# commands/add_command.py (170줄)
+class AddCommand(BaseCommand):
+    def execute(self, **kwargs) -> int:
+        # 거래 추가 로직만 담당
+        pass
+
+# commands/list_command.py (20줄)
+class ListCommand(BaseCommand):
+    def execute(self, limit: int = 10, **kwargs) -> int:
+        # 거래 목록 조회 로직만 담당
+        pass
+```
+
+**개선 효과**:
+
+| 항목 | Before | After | 개선도 |
+|------|--------|-------|--------|
+| **cli_handler.py** | 770줄 | 85줄 | 🔥 89% 축소 |
+| **코드 중복** | 높음 | 낮음 | ✅ BaseCommand에서 통합 |
+| **각 명령어 파일** | - | 15-170줄 | ✅ 명확하고 작음 |
+| **찾기 용이성** | ❌ 어려움 | ✅ 매우 쉬움 | 명령어별 파일 분리 |
+| **테스트 용이성** | ❌ 어려움 | ✅ 쉬움 | 각 명령어 독립 테스트 |
+| **새 명령어 추가** | ❌ 큰 파일에 메서드 추가 | ✅ 새 파일만 생성 | 간단함 |
+| **코드 재사용** | ❌ 낮음 (CLI 전용) | ✅ 높음 (CLI/GUI 양쪽) | GUI에서도 사용 가능 |
+| **협업 충돌** | ❌ 높음 | ✅ 거의 없음 | 파일 분리로 충돌 감소 |
+| **유지보수성** | ❌ 어려움 | ✅ 쉬움 | 명확한 책임 분리 |
+
+---
+
+## 🎯 모듈화 아키텍처의 이점
+
+### 명령어별 모듈화의 핵심 가치
+
+**1. 유지보수성 ⬆️**
+```python
+# 버그 수정 시
+# Before: cli_handler.py(770줄) 에서 cmd_add 메서드 찾기 → 힘듦
+# After: add_command.py(170줄) 열기 → 즉시 로직 파악 ✅
+
+$ grep -r "def execute" budget_app/cli/commands/
+# 각 명령어가 독립적인 파일에서 명확하게 보임
+```
+
+**2. 테스트 용이성 ⬆️**
+```python
+# 각 명령어를 독립적으로 테스트 가능
+from budget_app.cli.commands import AddCommand, SearchCommand
+
+class TestAddCommand(unittest.TestCase):
+    def test_add_valid_transaction(self):
+        cmd = AddCommand(mock_service)
+        result = cmd.execute(...)
+        self.assertEqual(result, 0)
+
+class TestSearchCommand(unittest.TestCase):
+    def test_search_by_category(self):
+        cmd = SearchCommand(mock_service)
+        result = cmd.execute(category='food')
+        # ...
+```
+
+**3. 코드 재사용성 ⬆️**
+```python
+# GUI에서도 동일한 Command 객체 사용 가능
+from budget_app.cli.commands import (
+    AddCommand, SearchCommand, ExportCommand
+)
+
+class GUIApp:
+    def __init__(self, service):
+        # CLI와 완벽하게 동일한 로직 재사용!
+        self.add_cmd = AddCommand(service)
+        self.search_cmd = SearchCommand(service)
+        self.export_cmd = ExportCommand(service)
+    
+    def button_add_clicked(self):
+        # GUI 입력값을 execute()에 전달
+        return self.add_cmd.execute()
+```
+
+**4. 협업 효율성 ⬆️**
+```
+Team Member A: add_command.py 개발
+Team Member B: search_command.py 개발
+Team Member C: export_command.py 개발
+
+# 충돌 없이 병렬 개발 가능!
+# (Before: 모두 cli_handler.py 수정 → 충돌 위험)
+```
+
+**5. 확장성 ⬆️**
+```python
+# 새 명령어 추가 (예: backup)
+# Step 1: commands/backup_command.py 생성
+class BackupCommand(BaseCommand):
+    def execute(self, **kwargs) -> int:
+        # 백업 로직
+        pass
+
+# Step 2: commands/__init__.py에 추가
+from .backup_command import BackupCommand
+
+# Step 3: cli_handler.py에 등록
+self.commands['backup'] = BackupCommand(service)
+
+# 완료! cli_handler.py 나머지 코드는 수정 없음
+```
+
+---
+
+## 🔑 핵심 설계 원칙 & 기술
+
+이 프로젝트는 **유지보수 가능한 설계**를 위해 다음 7가지 원칙을 철저하게 적용합니다.
+
+---
+
+### 1️⃣ 멀티 저장소 패턴 (Multi-Repository Pattern)
+
+**목표**: 데이터 안전성 + 외부 호환성
+- **SQLite**: 주 저장소 (빠른 쿼리, 인덱싱, 트랜잭션)
+- **CSV**: 백업 및 호환성용 (import/export, 외부 도구)
+- **이중 저장(Dual Write)**: 모든 쓰기 작업에서 SQLite + CSV 동시 저장
+
+**저장소 추상화**:
+```python
+# repository/abstract.py
+from abc import ABC, abstractmethod
+
+class AbstractRepository(ABC):
+    @abstractmethod
+    def add_transaction(self, transaction: Transaction) -> None:
+        pass
+    
+    @abstractmethod
+    def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
+        pass
+```
+
+---
+
+### 2️⃣ 계층 분리 (Layered Architecture)
+
+**목표**: 책임 분담 + 테스트 용이성
+
+```
+budget_app/
+├── models.py              # 1. 데이터 구조
+├── repository/            # 2. 저장소 접근 (SQLite + CSV)
+├── service.py             # 3. 비즈니스 로직 (CLI + GUI 공유)
+├── cli/                   # 4. CLI 인터페이스
+└── gui/                   # 5. GUI 인터페이스
+```
+
+CLI와 GUI는 동일한 `Service` 계층을 사용하므로, 비즈니스 로직이 중복되지 않습니다.
+
+---
+
+### 3️⃣ 제너레이터 스트리밍 (Generator-Based Streaming)
+
+**목표**: 메모리 효율성 + 대용량 파일 처리
+
+#### 개념
+제너레이터를 사용하여 파일 전체를 메모리에 로드하지 않고 한 번에 하나씩 처리합니다.
+
+#### 구현 위치
+- `service.py:get_transactions()` / `search_transactions()`
+- `repository/sqlite_repo.py:stream_transactions()` / `search_transactions()`
+
+#### 실제 코드 예시
+
+**Repository 계층 - SQLite 스트리밍**:
+```python
+# repository/sqlite_repo.py:stream_transactions() (line 100-120)
+@measure_time
+def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
+    """최신순 거래 스트리밍 (yield 사용)"""
+    cursor = self.conn.cursor()
+    sql = 'SELECT * FROM transactions ORDER BY date DESC, id DESC'
+    
+    if limit:
+        sql += f' LIMIT {limit}'
+    
+    for row in cursor.execute(sql):
+        # 한 번에 하나씩 메모리에 로드 (전체 파일 로드 안 함)
+        yield Transaction(
+            id=row['id'],
+            date=row['date'],
+            type=row['type'],
+            category=row['category'],
+            amount=row['amount'],
+            memo=row['memo'],
+            tags=row['tags']
+        )
+```
+
+**Service 계층 - 제너레이터 활용**:
+```python
+# service.py:get_transactions() (line 100-102)
+@measure_time
+def get_transactions(self, limit: Optional[int] = None) -> List[Transaction]:
+    """거래 목록 조회 (제너레이터를 리스트로 변환)"""
+    # list() 호출 시에만 모든 거래를 메모리에 로드
+    return list(self.repo.stream_transactions(limit=limit))
+```
+
+**검색 필터링 - 조건별 제너레이터**:
+```python
+# repository/sqlite_repo.py:search_transactions()
+def search_transactions(
+    self,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    category: Optional[str] = None,
+    type_: Optional[str] = None,
+    query: Optional[str] = None,
+    tag: Optional[str] = None,
+) -> Generator[Transaction, None, None]:
+    """조건에 맞는 거래 스트리밍"""
+    cursor = self.conn.cursor()
+    
+    # SQL 조건 동적으로 구성
+    conditions = []
+    params = []
+    
+    if from_date:
+        conditions.append('date >= ?')
+        params.append(from_date)
+    if to_date:
+        conditions.append('date <= ?')
+        params.append(to_date)
+    if category:
+        conditions.append('category = ?')
+        params.append(category)
+    
+    sql = 'SELECT * FROM transactions'
+    if conditions:
+        sql += ' WHERE ' + ' AND '.join(conditions)
+    sql += ' ORDER BY date DESC, id DESC'
+    
+    # 조건에 맞는 각 거래를 한 번에 하나씩 yield
+    for row in cursor.execute(sql, params):
+        yield Transaction.from_dict(dict(row))
+```
+
+**CLI에서 사용**:
+```python
+# cli/commands/list_command.py:ListCommand.execute()
+class ListCommand(BaseCommand):
+    def execute(self, limit: int = 10, **kwargs) -> int:
+        """거래 목록 조회 (스트리밍 처리)"""
+        limit = int(limit)
+        transactions = self.service.get_transactions(limit=limit)
+
+        for tx in transactions:
+            print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
+```
+
+#### 메모리 효율성 비교
+
+| 방식 | 메모리 사용 | 처리 시간 |
+|------|-----------|---------|
+| **Without Generator** (전체 로드) | 100만 건 = ~100MB | 느림 (I/O 대기) |
+| **With Generator** (스트리밍) | 최대 1건 = ~1KB | 빠름 (즉시 처리) |
+
+---
+
+### 4️⃣ 데코레이터 분리 (Decorator-Based Cross-Cutting Concerns)
+
+**목표**: 공통 기능을 분리하여 코드 중복 제거 + 유지보수 용이
+
+#### 개념
+예외 처리, 실행 로그, 시간 측정 등의 **공통 관심사(Cross-Cutting Concern)**를 데코레이터로 분리합니다.
+
+#### 구현 위치
+- `decorators.py`: `@handle_exceptions`, `@measure_time`, `@log_execution`
+
+#### 실제 코드 예시
+
+**1. 데코레이터 정의**:
+```python
+# decorators.py
+import functools
+import time
+from typing import Callable, Any
+
+def handle_exceptions(func: Callable) -> Callable:
+    """예외를 사용자 친화적 메시지로 변환"""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs) -> Any:
+        try:
+            return func(*args, **kwargs)
+        except ValueError as e:
+            # 예외를 사용자 메시지로 변환 (스택트레이스 출력 안 함)
+            print(f"[오류] {str(e)}")
+            return None
+        except Exception as e:
+            print(f"[오류] 예기치 않은 오류가 발생했습니다: {str(e)}")
+            return None
+    return wrapper
+
+def measure_time(func: Callable) -> Callable:
+    """함수 실행 시간 측정 (0.1초 이상일 때만 출력)"""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs) -> Any:
+        start = time.time()
+        result = func(*args, **kwargs)
+        elapsed = time.time() - start
+        
+        if elapsed > 0.1:  # 0.1초 이상일 때만 출력
+            print(f"[시간] {func.__name__}: {elapsed:.3f}초")
+        return result
+    return wrapper
+```
+
+**2. Service 계층 — 예외는 raise하고, Command 계층에서 처리**:
+```python
+# service.py — @handle_exceptions 없이 예외를 발생시키고,
+# 호출하는 Command의 try/except 또는 @handle_exceptions에서 처리
+
+def add_transaction(
+    self,
+    date: str,
+    type_: str,
+    category: str,
+    amount: int,
+    memo: Optional[str] = None,
+    tags: Optional[str] = None,
+) -> Optional[str]:
+    """거래 추가"""
+    # 입력 검증
+    if not self._validate_date(date):
+        raise ValueError(f"날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
+    if type_ not in ['income', 'expense']:
+        raise ValueError(f"타입은 'income' 또는 'expense'여야 합니다.")
+    if amount <= 0:
+        raise ValueError(f"금액은 양수여야 합니다.")
+    
+    # 잔액 검증
+    if type_ == 'expense':
+        current_balance = self.get_current_balance()
+        if current_balance < amount:
+            shortage = amount - current_balance
+            raise ValueError(f"잔액이 부족합니다. 현재 잔액: {current_balance:,}원, 부족액: {shortage:,}원")
+    
+    # 거래 생성 및 저장
+    tx_id = self._generate_transaction_id()
+    tx = Transaction(id=tx_id, date=date, type=type_, category=category, amount=amount, memo=memo, tags=tags)
+    self.repo.add_transaction(tx)
+    return tx_id
+```
+
+**3. 조회 메서드에 @measure_time 적용**:
+```python
+# service.py (line 100-102)
+
+@measure_time  # 실행 시간 자동 측정
+def get_transactions(self, limit: Optional[int] = None) -> List[Transaction]:
+    """거래 목록 조회 (최신순)"""
+    return list(self.repo.stream_transactions(limit=limit))
+
+@measure_time  # 실행 시간 자동 측정
+def search_transactions(
+    self,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    category: Optional[str] = None,
+    type_: Optional[str] = None,
+    query: Optional[str] = None,
+    tag: Optional[str] = None,
+) -> List[Transaction]:
+    """거래 검색"""
+    return list(self.repo.search_transactions(...))
+```
+
+#### 데코레이터 적용 효과
+
+| Before (데코레이터 없음) | After (데코레이터 적용) |
+|----------------------|----------------------|
+| `try/except` 블록이 모든 함수에 반복됨 | Command 계층에서 `@handle_exceptions`로 한 번 정의 |
+| 예외 처리 로직이 비즈니스 로직과 뒤섞임 | Service는 raise만, Command에서 사용자 메시지 변환 |
+| 시간 측정 코드가 함수마다 반복됨 | `@measure_time` 하나로 해결 |
+| 로그 출력이 모든 함수에 흩어져 있음 | 한 곳에서 일괄 관리 |
+
+---
+
+### 5️⃣ 100% 타입 힌트 (Type Hints)
+
+**목표**: 함수와 데이터 구조의 계약을 명확히 + IDE 자동완성 + 버그 조기 발견
+
+#### 개념
+모든 함수 매개변수와 반환 타입을 명시하여 코드의 의도를 명확하게 합니다.
+
+#### 실제 코드 예시
+
+**1. 데이터 모델**:
+```python
+# models.py (line 7-42)
+from dataclasses import dataclass
+from typing import Optional
+
+@dataclass
+class Transaction:
+    """거래 내역 모델"""
+    id: str                    # 유일한 식별자 (TX-000001 형식)
+    date: str                  # YYYY-MM-DD
+    type: str                  # 'income' 또는 'expense'
+    category: str              # 등록된 카테고리명
+    amount: int                # 양수 (원)
+    memo: Optional[str] = None # 메모 (선택)
+    tags: Optional[str] = None # 태그 (선택)
+
+    def to_dict(self) -> dict:
+        """딕셔너리로 변환"""
+        return {...}
+    
+    @staticmethod
+    def from_dict(data: dict) -> 'Transaction':
+        """딕셔너리에서 생성"""
+        return Transaction(...)
+```
+
+**2. Service 계층 타입 명시**:
+```python
+# service.py (line 30-53)
+from typing import List, Optional, Dict, Any, Generator
+
+class BudgetService:
+    def __init__(self, repository: AbstractRepository):
+        self.repo = repository
+
+    def get_current_balance(self) -> int:
+        """현재 잔액 계산"""
+        balance: int = 0
+        for tx in self.get_transactions(limit=None):
+            if tx.type == 'income':
+                balance += tx.amount
+            else:
+                balance -= tx.amount
+        return balance
+
+    def add_transaction(
+        self,
+        date: str,
+        type_: str,
+        category: str,
+        amount: int,
+        memo: Optional[str] = None,
+        tags: Optional[str] = None,
+    ) -> Optional[str]:  # 반환 타입: 거래 ID 또는 None
+        """거래 추가"""
+        ...
+        return tx_id
+
+    def search_transactions(
+        self,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        category: Optional[str] = None,
+        type_: Optional[str] = None,
+        query: Optional[str] = None,
+        tag: Optional[str] = None,
+    ) -> List[Transaction]:  # 반환 타입: 거래 리스트
+        """거래 검색"""
+        return list(self.repo.search_transactions(...))
+
+    def get_month_summary(self, month: str, top_n: int = 5) -> Dict[str, Any]:
+        """월별 요약"""
+        return {
+            'month': month,
+            'income': ...,
+            'expense': ...,
+            'balance': ...,
+            'category_top': [...],
+            'budget': {...},
+        }
+```
+
+**3. Repository 추상 클래스**:
+```python
+# repository/abstract.py
+from abc import ABC, abstractmethod
+from typing import Generator, Optional, List
+from ..models import Transaction, Category, Budget
+
+class AbstractRepository(ABC):
+    @abstractmethod
+    def add_transaction(self, transaction: Transaction) -> None:
+        pass
+    
+    @abstractmethod
+    def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
+        pass
+    
+    @abstractmethod
+    def search_transactions(
+        self,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        category: Optional[str] = None,
+        type_: Optional[str] = None,
+        query: Optional[str] = None,
+        tag: Optional[str] = None,
+    ) -> Generator[Transaction, None, None]:
+        pass
+    
+    @abstractmethod
+    def update_transaction(self, transaction: Transaction) -> bool:
+        pass
+    
+    @abstractmethod
+    def delete_transaction(self, tx_id: str) -> bool:
+        pass
+```
+
+**4. CLI 명령어 핸들러 (Command 패턴)**:
+```python
+# cli/cli_handler.py — 라우터
+from ..service import BudgetService
+from .commands import AddCommand, ListCommand, SearchCommand, ...
+
+class CLIHandler:
+    def __init__(self, service: BudgetService):
+        self.commands = {
+            'add': AddCommand(service),
+            'list': ListCommand(service),
+            'search': SearchCommand(service),
+            # ...
+        }
+
+    def handle_command(self, argv: list) -> int:
+        parser = parse_args(argv)
+        command = self.commands.get(parser.command)
+        if command:
+            options = dict(parser.args)
+            if parser.sub_command:
+                options['sub_command'] = parser.sub_command
+            return command.execute(**options)
+        return 1
+
+# cli/commands/list_command.py — 개별 명령어
+from typing import List
+from .base_command import BaseCommand
+
+class ListCommand(BaseCommand):
+    def execute(self, limit: int = 10, **kwargs) -> int:
+        """거래 목록 조회"""
+        limit = int(limit)
+        transactions: List[Transaction] = self.service.get_transactions(limit=limit)
+        for tx in transactions:
+            print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
+        return 0
+```
+
+#### 타입 힌트의 이점
+
+| 이점 | 설명 | 예시 |
+|------|------|------|
+| **IDE 자동완성** | 함수 호출 시 매개변수 자동 완성 | `add_transaction(date=`, `type_=` 자동 제시 |
+| **버그 조기 발견** | 타입 불일치 시 IDE에서 경고 | `add_transaction(amount="1000")` → 타입 오류 경고 |
+| **코드 가독성** | 함수의 입출력이 명확 | `def search() -> List[Transaction]:` |
+| **유지보수 용이** | 함수 사용 시 의도 파악 용이 | 6개월 후 코드 읽을 때 타입 즉시 파악 |
+| **문서화** | 타입이 최고의 문서 | 별도 주석 필요 없음 |
+
+---
+
+### 6️⃣ 하이브리드 애플리케이션 아키텍처 (Hybrid Architecture)
+
+**목표**: CLI, GUI, 하이브리드 3가지 모드를 하나의 Service 계층으로 통합
+
+#### 모드별 실행 흐름
+
+**CLI 모드**
+```
+CLI 입력 (stdin)
+  ↓
+CLI Parser (argparse 대체)
+  ↓
+Service 로직 호출
+  ↓
+Repository 접근 (SQLite + CSV)
+  ↓
+CLI 출력 (stdout)
+```
+
+**GUI 모드**
+```
+GUI 버튼/필드 입력 (tkinter)
+  ↓
+GUI Event Handler
+  ↓
+Service 로직 호출
+  ↓
+Repository 접근 (SQLite + CSV)
+  ↓
+GUI 창 업데이트
+```
+
+**하이브리드 모드**
+```
+┌──────────────────────────────────┐
+│   GUI Window (tkinter)           │
+│  ┌─────────────────────────────┐ │
+│  │ Menu / 입력 필드            │ │
+│  ├─────────────────────────────┤ │
+│  │ CLI 출력 패널 (Text Widget) │ │
+│  │ [명령 결과 & 로그]          │ │
+│  └─────────────────────────────┘ │
+└──────────────────────────────────┘
+            ↑         ↑
+     GUI Thread   CLI Thread
+            ↓         ↓
+        Queue (양방향 통신)
+            ↓         ↓
+     ┌──────────────────────┐
+     │   Service (공유)     │
+     │   Repository         │
+     └──────────────────────┘
+```
+
+#### 하이브리드 모드 동기화 흐름
+
+1. GUI에서 버튼 클릭 → 명령 생성 → `Queue` 전달
+2. CLI 패널이 명령 수신 → `Service` 호출 → 결과를 GUI에 표시
+3. CLI에서 명령 입력 (별도 스레드) → `Service` 호출 → GUI에 반영
+4. 양방향 `Queue`로 비동기 통신
+
+#### 실제 코드 — 하이브리드 모드 실행
+
+```python
+# gui/gui_app.py
+class BudgetGUIApp:
+    def __init__(self, service, hybrid=False):
+        self.service = service
+        self.hybrid = hybrid
+        self.cli_queue = queue.Queue()  # CLI → GUI 통신
+
+    def _start_hybrid_cli(self):
+        """별도 스레드에서 CLI 입력 대기"""
+        cli_thread = threading.Thread(target=self._cli_loop, daemon=True)
+        cli_thread.start()
+
+    def _cli_loop(self):
+        """CLI 입력을 받아 Queue에 전달"""
+        while True:
+            cmd = input("budget> ")
+            self.cli_queue.put(cmd)
+
+    def _process_queue(self):
+        """Queue에서 CLI 명령을 꺼내 실행"""
+        while not self.cli_queue.empty():
+            cmd = self.cli_queue.get()
+            result = self._execute_cli_command(cmd)
+            self._update_cli_panel(result)
+        self.root.after(100, self._process_queue)  # 100ms마다 폴링
+```
+
+---
+
+### 7️⃣ 멀티스레딩과 동시성 (Multi-Threading & Concurrency)
+
+**목표**: GUI + CLI 양방향 동기화를 안전하게 구현
+
+#### 스레드 구조
+
+| 스레드 | 역할 | 모드 |
+|--------|------|------|
+| **메인 스레드** | GUI 이벤트 루프 (tkinter 요구사항) | GUI, 하이브리드 |
+| **CLI 데몬 스레드** | CLI 입력 대기 + 명령 실행 | 하이브리드 |
+| **Queue 폴링** | `root.after(100ms)`로 Queue 확인 | 하이브리드 |
+
+#### 스레드 간 통신 — `queue.Queue`
+
+```python
+import queue
+import threading
+
+# 스레드 안전한 Queue (Python 표준 라이브러리)
+cli_queue = queue.Queue()
+
+# CLI 스레드 → Queue → GUI 메인 스레드
+cli_thread = threading.Thread(target=cli_loop, daemon=True)
+cli_thread.start()
+
+# GUI에서 Queue 폴링 (tkinter after 사용)
+def process_queue():
+    while not cli_queue.empty():
+        cmd = cli_queue.get()
+        execute_and_display(cmd)
+    root.after(100, process_queue)  # 100ms 간격
+```
+
+#### 멀티스레딩 고려사항
+
+- GUI는 **메인 스레드**에서 실행 (tkinter 요구사항)
+- CLI는 **별도 데몬 스레드**에서 실행 (하이브리드 모드)
+- `queue.Queue`로 스레드 간 안전한 통신 (Lock 불필요)
+- `daemon=True`로 프로그램 종료 시 CLI 스레드 자동 종료
+- `root.after()`로 GUI 스레드에서 안전하게 Queue 소비
+
+---
+
+## ⚡ 성능 최적화
+
+- **인덱싱**: SQLite에서 date, category, type 인덱싱 (빠른 검색)
+- **스트리밍**: 대용량 CSV도 메모리에 한 번에 로드하지 않음
+- **캐싱**: 카테고리 목록은 메모리에 캐시 가능
+- **쿼리 최적화**: WHERE절로 조건 필터링
+
+---
+
+## 🐛 오류 처리
+
+모든 오류는 사용자 친화적으로 표시합니다. **스택트레이스는 절대 출력하지 않습니다.**
+
+### 오류 메시지 형식
+
+```
+[오류] 원인 메시지
+[힌트] 해결 방법
+```
+
+### 실제 출력 예시
+
+```
+[오류] 날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).
+[힌트] 예: 2024-01-15
+
+[오류] 잔액이 부족합니다. 현재 잔액: 100,000원, 부족액: 50,000원
+[힌트] 수입 거래를 먼저 추가하세요.
+
+[오류] 거래를 찾을 수 없습니다: TX-999999
+[힌트] list 명령으로 거래 ID를 확인하세요.
+
+[오류] 등록되지 않은 카테고리입니다: gaming
+[힌트] category list로 등록된 카테고리를 확인하세요.
+
+[오류] 타입은 'income'(i) 또는 'expense'(e)여야 합니다.
+[힌트] 약자 입력 가능: i(income), e(expense)
+```
+
+### 종료 코드
+
+- 정상: `0`
+- 오류: `1`
+
+---
+
+## 📝 초기 카테고리
+
+애플리케이션 첫 실행 시 기본 카테고리가 자동 생성됩니다:
+
+**Income (수입)**:
+- salary (급여)
+- bonus (보너스)
+- interest (이자)
+- stock_profit (주식 수익)
+- bond_profit (채권 수익)
+- business_profit (사업 수익)
+
+**Expense (지출)**:
+- food (식비)
+- transport (교통)
+- rent (월세)
+- utilities (공과금)
+- entertainment (오락)
+- healthcare (의료)
+- other (기타)
+
+---
+
+## 🔐 데이터 안전성
+
+### Dual Write 패턴 (이중 저장)
+
+모든 쓰기 작업에서 SQLite와 CSV에 **동시 저장**합니다:
+
+#### add_transaction() 실행 흐름
+
+```
+add_transaction() 실행
+├─ 1. SQLite에 INSERT (주 저장소)
+├─ 2. CSV에 append (백업)
+├─ 모두 성공 → 반환 성공
+└─ 하나 실패 → 경고 메시지 출력
+```
+
+#### CSV 쓰기 전략
+
+| 작업 | CSV 처리 방식 | 이유 |
+|------|-------------|------|
+| **add** | append (한 줄 추가) | 빠르고 안전 |
+| **update/delete** | full rewrite (전체 재작성) | 행 단위 수정 불가 → 임시 파일 작성 후 교체 |
+| **set_budget** | full rewrite | 동일 |
+
+#### 실제 코드 (sqlite_repo.py)
+
+```python
+def add_transaction(self, transaction: Transaction) -> None:
+    # 1. SQLite에 저장 (주 저장소)
+    self.conn.execute(
+        'INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (tx.id, tx.date, tx.type, tx.category, tx.amount, tx.memo, tx.tags)
+    )
+    self.conn.commit()
+
+    # 2. CSV에도 동시 저장 (백업)
+    with open(self.csv_path, 'a', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        writer.writerow([tx.id, tx.date, tx.type, tx.category, tx.amount, tx.memo, tx.tags])
+```
+
+### 원자적 갱신
+update/delete 시에는:
+1. 임시 파일에 작성
+2. 기존 파일 교체 (원자적)
+
+### CSV 동기화
+모든 쓰기 작업 후 CSV도 동시에 갱신하여 백업 유지
+
+### 중복 방지
+import 시 기존 ID는 자동으로 스킵
+
+### 잔액 검증
+- expense 거래 추가 시 현재 잔액 초과 불가
+- 거부 메시지: `[오류] 잔액이 부족합니다. 현재 잔액: XXX원, 부족액: YYY원`
+
+---
+
+## 📚 개발 환경
+
+```bash
+# 실행 (CLI 모드)
+python -m budget_app add
+
+# 실행 (GUI 모드)
+python -m budget_app --gui
+
+# 실행 (하이브리드 모드)
+python -m budget_app --hybrid
+
+# 도움말
+python -m budget_app -help
+```
+
+### 저장소 선택 옵션
+
+```bash
+# SQLite 사용 (기본값)
+python -m budget_app add
+
+# CSV 사용
+python -m budget_app --storage csv add
+
+# 환경변수로 지정
+export BUDGET_STORAGE=sqlite
+python -m budget_app add
+```
+
+### 데이터 폴더 변경 (`-data-dir`)
+
+```bash
+# 기본 폴더: ./data
+python -m budget_app list
+
+# 다른 폴더 지정
+python -m budget_app -data-dir /path/to/custom/data list
+```
+
+---
+
+## 📋 설계 요약표
+
+| 항목 | 사항 |
+|------|------|
+| **주 저장소** | SQLite (성능 & 쿼리) |
+| **보조 저장소** | CSV (호환성 & 백업) |
+| **쓰기 전략** | 이중 저장 (Dual Write) |
+| **실행 모드** | CLI / GUI / 하이브리드 (3가지) |
+| **모듈 분리** | 20개 파일, 5개 계층 (모델/저장소/서비스/CLI/GUI) |
+| **저장소 모듈** | 3개 (추상/SQLite/CSV) |
+| **타입 힌트** | 100% 적용 |
+| **제너레이터** | 모든 조회/검색 메서드 |
+| **데코레이터** | 예외 처리 / 로그 / 시간 측정 (3개) |
+| **멀티스레딩** | `threading` + `queue.Queue` (하이브리드 모드) |
+| **오류 처리** | `[오류]` + `[힌트]` 메시지, 스택트레이스 금지 |
+| **종료 코드** | 정상: 0, 오류: 1 |
+| **Python** | 3.10+ (표준 라이브러리만 사용) |
+
+---
+
+## 📄 라이선스
+
+이 프로젝트는 교육용입니다.
+
+---
+
+**'작은 서비스'란 기능이 많은 게 아니라 예외 상황에서도 데이터가 안전한 것을 말합니다.**
+
 ## 🎯 주요 특징
 
 - **CLI 모드**: 터미널에서 명령어 기반 입력 + **대화형 메뉴 선택** (번호로 명령 선택, 단계별 진행)
@@ -240,12 +1221,15 @@ class CLIHandler:
 
 ---
 
-#### 2. BaseCommand.execute_interactive() — 기본 메서드
+#### 2. BaseCommand.execute_interactive() — 대화형 실행 메서드
 
 **파일**: `cli/commands/base_command.py`
 
-모든 명령어의 부모 클래스에 `execute_interactive()` 기본 구현을 제공합니다.
-이미 대화형인 명령어(add 등)는 오버라이드 없이 `execute()`를 그대로 호출합니다.
+`execute_interactive()`는 **대화형 메뉴 모드 전용 메서드**입니다.
+사용자가 번호를 선택하면 `CLIHandler.run_interactive()`가 이 메서드를 호출하여
+사용자에게 필요한 옵션을 **단계별로 질문**한 후, 모은 값을 `execute()`에 전달합니다.
+
+**기본 구현**은 부모 클래스 `BaseCommand`에 있으며, `execute()`를 그대로 호출합니다:
 
 ```python
 class BaseCommand(ABC):
@@ -267,6 +1251,19 @@ class BaseCommand(ABC):
 ```
 
 **패턴**: Template Method 패턴 — 기본 동작을 부모에 두고, 필요한 서브클래스만 오버라이드
+
+**오버라이드 여부에 따른 두 가지 그룹**:
+
+| 그룹 | 명령어 | 설명 |
+|------|--------|------|
+| 기본 구현 사용 (오버라이드 X) | `AddCommand` | `execute()` 자체가 `input()`으로 대화형이므로 별도 오버라이드 불필요 |
+| 오버라이드 O (9개) | `list`, `search`, `summary`, `budget`, `category`, `update`, `delete`, `import`, `export` | `execute()`는 옵션 파라미터를 받는 비대화형 메서드이므로, `execute_interactive()`에서 사용자에게 옵션을 질문한 후 `execute()`에 전달 |
+
+**호출 경로 비교**:
+- **대화형 메뉴**: `run_interactive()` → `command.execute_interactive()` → 사용자 입력 수집 → `execute()`
+- **직접 실행** (`python -m budget_app search -category food`): `handle_command()` → `command.execute(category='food')` (execute_interactive를 거치지 않음)
+
+즉, `execute_interactive()`는 대화형 메뉴에서 사용자 입력을 모아 `execute()`에 전달하는 **어댑터 역할**이며, 비즈니스 로직은 `execute()` 하나에만 존재합니다.
 
 ---
 
@@ -568,7 +1565,7 @@ SearchCommand.execute(category='food', from_date='2026-12-01')
 결과 출력
 ```
 
-**핵심**: `execute_interactive()`는 사용자 입력을 모은 후 `execute()`를 호출하므로, 비즈니스 로직은 하나만 유지됩니다.
+**핵심**: `execute_interactive()`는 **대화형 메뉴 전용 메서드**로, 사용자에게 옵션을 단계별로 질문하여 입력을 모은 후 `execute()`를 호출합니다. 직접 실행 시에는 호출되지 않으며, 비즈니스 로직은 `execute()` 하나에만 존재하므로 두 경로의 결과가 항상 동일합니다.
 
 ---
 
@@ -1506,745 +2503,3 @@ month,amount,created_at
 
 ---
 
-## 🏗️ 프로젝트 구조 (모듈화)
-
-```
-budget_app/
-├── __init__.py                 # 패키지 초기화
-├── __main__.py                 # CLI 진입점
-├── models.py                   # 데이터 모델 (Transaction, Category, Budget)
-├── decorators.py               # 공통 데코레이터 (@handle_exceptions, @measure_time)
-├── service.py                  # 비즈니스 로직 (CLI + GUI 공유)
-├── modes.py                    # 실행 모드 (CLI/GUI/하이브리드)
-├── cli/                        # CLI 모듈
-│   ├── __init__.py
-│   ├── parser.py              # 명령줄 옵션 파서
-│   ├── cli_handler.py         # ✨ 명령어 라우터 (85줄)
-│   └── commands/              # 🆕 개별 명령어 모듈
-│       ├── __init__.py        # 패키지 초기화 & 모든 명령어 export
-│       ├── base_command.py    # 모든 명령어가 상속하는 기본 클래스
-│       ├── add_command.py     # 1️⃣ 거래 추가 (170줄)
-│       ├── list_command.py    # 2️⃣ 거래 목록 (20줄)
-│       ├── search_command.py  # 3️⃣ 거래 검색 (40줄)
-│       ├── summary_command.py # 4️⃣ 월별 요약 (35줄)
-│       ├── budget_command.py  # 5️⃣ 예산 설정 (18줄)
-│       ├── category_command.py # 6️⃣ 카테고리 관리 (25줄)
-│       ├── update_command.py  # 7️⃣ 거래 수정 (44줄)
-│       ├── delete_command.py  # 8️⃣ 거래 삭제 (17줄)
-│       ├── import_command.py  # 9️⃣ CSV 가져오기 (14줄)
-│       └── export_command.py  # 🔟 CSV 내보내기 (18줄)
-├── gui/                        # GUI 모듈 (tkinter)
-│   ├── __init__.py
-│   └── gui_app.py             # GUI 메인 애플리케이션
-└── repository/                 # 저장소 (SQLite + CSV)
-    ├── __init__.py
-    ├── abstract.py            # 추상 베이스 클래스
-    ├── sqlite_repo.py         # SQLite 구현
-    └── csv_repo.py            # CSV 구현
-
-data/                           # 데이터 저장 폴더 (자동 생성)
-├── budget.db                  # SQLite
-├── transactions.csv           # 거래 백업
-├── categories.csv             # 카테고리 백업
-└── budgets.csv                # 예산 백업
-```
-
-### 📂 명령어별 모듈화의 이점
-
-**Before (모듈화 전)**:
-```python
-# cli_handler.py (770줄)
-class CLIHandler:
-    def cmd_add(self): ...       # 170줄
-    def cmd_list(self): ...      # 20줄
-    def cmd_search(self): ...    # 40줄
-    def cmd_summary(self): ...   # 35줄
-    # ... 나머지 6개 명령어
-    # 공통 기능 중복 (약자 변환, 포맷팅)
-```
-
-**After (모듈화 후)**:
-```python
-# cli_handler.py (85줄 - 라우터만)
-class CLIHandler:
-    def __init__(self, service):
-        self.commands = {
-            'add': AddCommand(service),
-            'list': ListCommand(service),
-            'search': SearchCommand(service),
-            # ... 나머지 명령어
-        }
-    
-    def handle_command(self, argv):
-        # 명령어를 해당 Command 객체에 라우팅
-        return self.commands[cmd].execute(**options)
-
-# commands/base_command.py (공통 기능)
-class BaseCommand(ABC):
-    # 약자 매핑, 포맷팅, 검증 등 공통 기능
-    CATEGORY_ABBR_MAP = {...}
-    TYPE_ABBR_MAP = {'i': 'income', 'e': 'expense'}
-    
-    @abstractmethod
-    def execute(self, **kwargs) -> int:
-        pass
-
-# commands/add_command.py (170줄)
-class AddCommand(BaseCommand):
-    def execute(self, **kwargs) -> int:
-        # 거래 추가 로직만 담당
-        pass
-
-# commands/list_command.py (20줄)
-class ListCommand(BaseCommand):
-    def execute(self, limit: int = 10, **kwargs) -> int:
-        # 거래 목록 조회 로직만 담당
-        pass
-```
-
-**개선 효과**:
-
-| 항목 | Before | After | 개선도 |
-|------|--------|-------|--------|
-| **cli_handler.py** | 770줄 | 85줄 | 🔥 89% 축소 |
-| **코드 중복** | 높음 | 낮음 | ✅ BaseCommand에서 통합 |
-| **각 명령어 파일** | - | 15-170줄 | ✅ 명확하고 작음 |
-| **찾기 용이성** | ❌ 어려움 | ✅ 매우 쉬움 | 명령어별 파일 분리 |
-| **테스트 용이성** | ❌ 어려움 | ✅ 쉬움 | 각 명령어 독립 테스트 |
-| **새 명령어 추가** | ❌ 큰 파일에 메서드 추가 | ✅ 새 파일만 생성 | 간단함 |
-| **코드 재사용** | ❌ 낮음 (CLI 전용) | ✅ 높음 (CLI/GUI 양쪽) | GUI에서도 사용 가능 |
-| **협업 충돌** | ❌ 높음 | ✅ 거의 없음 | 파일 분리로 충돌 감소 |
-| **유지보수성** | ❌ 어려움 | ✅ 쉬움 | 명확한 책임 분리 |
-
----
-
-## 🎯 모듈화 아키텍처의 이점
-
-### 명령어별 모듈화의 핵심 가치
-
-**1. 유지보수성 ⬆️**
-```python
-# 버그 수정 시
-# Before: cli_handler.py(770줄) 에서 cmd_add 메서드 찾기 → 힘듦
-# After: add_command.py(170줄) 열기 → 즉시 로직 파악 ✅
-
-$ grep -r "def execute" budget_app/cli/commands/
-# 각 명령어가 독립적인 파일에서 명확하게 보임
-```
-
-**2. 테스트 용이성 ⬆️**
-```python
-# 각 명령어를 독립적으로 테스트 가능
-from budget_app.cli.commands import AddCommand, SearchCommand
-
-class TestAddCommand(unittest.TestCase):
-    def test_add_valid_transaction(self):
-        cmd = AddCommand(mock_service)
-        result = cmd.execute(...)
-        self.assertEqual(result, 0)
-
-class TestSearchCommand(unittest.TestCase):
-    def test_search_by_category(self):
-        cmd = SearchCommand(mock_service)
-        result = cmd.execute(category='food')
-        # ...
-```
-
-**3. 코드 재사용성 ⬆️**
-```python
-# GUI에서도 동일한 Command 객체 사용 가능
-from budget_app.cli.commands import (
-    AddCommand, SearchCommand, ExportCommand
-)
-
-class GUIApp:
-    def __init__(self, service):
-        # CLI와 완벽하게 동일한 로직 재사용!
-        self.add_cmd = AddCommand(service)
-        self.search_cmd = SearchCommand(service)
-        self.export_cmd = ExportCommand(service)
-    
-    def button_add_clicked(self):
-        # GUI 입력값을 execute()에 전달
-        return self.add_cmd.execute()
-```
-
-**4. 협업 효율성 ⬆️**
-```
-Team Member A: add_command.py 개발
-Team Member B: search_command.py 개발
-Team Member C: export_command.py 개발
-
-# 충돌 없이 병렬 개발 가능!
-# (Before: 모두 cli_handler.py 수정 → 충돌 위험)
-```
-
-**5. 확장성 ⬆️**
-```python
-# 새 명령어 추가 (예: backup)
-# Step 1: commands/backup_command.py 생성
-class BackupCommand(BaseCommand):
-    def execute(self, **kwargs) -> int:
-        # 백업 로직
-        pass
-
-# Step 2: commands/__init__.py에 추가
-from .backup_command import BackupCommand
-
-# Step 3: cli_handler.py에 등록
-self.commands['backup'] = BackupCommand(service)
-
-# 완료! cli_handler.py 나머지 코드는 수정 없음
-```
-
----
-
-## 🔑 핵심 설계 원칙 & 기술
-
-이 프로젝트는 **유지보수 가능한 설계**를 위해 다음 5가지 원칙을 철저하게 적용합니다.
-
----
-
-### 1️⃣ 멀티 저장소 패턴 (Multi-Repository Pattern)
-
-**목표**: 데이터 안전성 + 외부 호환성
-- **SQLite**: 주 저장소 (빠른 쿼리, 인덱싱, 트랜잭션)
-- **CSV**: 백업 및 호환성용 (import/export, 외부 도구)
-- **이중 저장(Dual Write)**: 모든 쓰기 작업에서 SQLite + CSV 동시 저장
-
-**저장소 추상화**:
-```python
-# repository/abstract.py
-from abc import ABC, abstractmethod
-
-class AbstractRepository(ABC):
-    @abstractmethod
-    def add_transaction(self, transaction: Transaction) -> None:
-        pass
-    
-    @abstractmethod
-    def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
-        pass
-```
-
----
-
-### 2️⃣ 계층 분리 (Layered Architecture)
-
-**목표**: 책임 분담 + 테스트 용이성
-
-```
-budget_app/
-├── models.py              # 1. 데이터 구조
-├── repository/            # 2. 저장소 접근 (SQLite + CSV)
-├── service.py             # 3. 비즈니스 로직 (CLI + GUI 공유)
-├── cli/                   # 4. CLI 인터페이스
-└── gui/                   # 5. GUI 인터페이스
-```
-
-CLI와 GUI는 동일한 `Service` 계층을 사용하므로, 비즈니스 로직이 중복되지 않습니다.
-
----
-
-### 3️⃣ 제너레이터 스트리밍 (Generator-Based Streaming)
-
-**목표**: 메모리 효율성 + 대용량 파일 처리
-
-#### 개념
-제너레이터를 사용하여 파일 전체를 메모리에 로드하지 않고 한 번에 하나씩 처리합니다.
-
-#### 구현 위치
-- `service.py:get_transactions()` / `search_transactions()`
-- `repository/sqlite_repo.py:stream_transactions()` / `search_transactions()`
-
-#### 실제 코드 예시
-
-**Repository 계층 - SQLite 스트리밍**:
-```python
-# repository/sqlite_repo.py:stream_transactions() (line 100-120)
-@measure_time
-def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
-    """최신순 거래 스트리밍 (yield 사용)"""
-    cursor = self.conn.cursor()
-    sql = 'SELECT * FROM transactions ORDER BY date DESC, id DESC'
-    
-    if limit:
-        sql += f' LIMIT {limit}'
-    
-    for row in cursor.execute(sql):
-        # 한 번에 하나씩 메모리에 로드 (전체 파일 로드 안 함)
-        yield Transaction(
-            id=row['id'],
-            date=row['date'],
-            type=row['type'],
-            category=row['category'],
-            amount=row['amount'],
-            memo=row['memo'],
-            tags=row['tags']
-        )
-```
-
-**Service 계층 - 제너레이터 활용**:
-```python
-# service.py:get_transactions() (line 100-102)
-@measure_time
-def get_transactions(self, limit: Optional[int] = None) -> List[Transaction]:
-    """거래 목록 조회 (제너레이터를 리스트로 변환)"""
-    # list() 호출 시에만 모든 거래를 메모리에 로드
-    return list(self.repo.stream_transactions(limit=limit))
-```
-
-**검색 필터링 - 조건별 제너레이터**:
-```python
-# repository/sqlite_repo.py:search_transactions()
-def search_transactions(
-    self,
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
-    category: Optional[str] = None,
-    type_: Optional[str] = None,
-    query: Optional[str] = None,
-    tag: Optional[str] = None,
-) -> Generator[Transaction, None, None]:
-    """조건에 맞는 거래 스트리밍"""
-    cursor = self.conn.cursor()
-    
-    # SQL 조건 동적으로 구성
-    conditions = []
-    params = []
-    
-    if from_date:
-        conditions.append('date >= ?')
-        params.append(from_date)
-    if to_date:
-        conditions.append('date <= ?')
-        params.append(to_date)
-    if category:
-        conditions.append('category = ?')
-        params.append(category)
-    
-    sql = 'SELECT * FROM transactions'
-    if conditions:
-        sql += ' WHERE ' + ' AND '.join(conditions)
-    sql += ' ORDER BY date DESC, id DESC'
-    
-    # 조건에 맞는 각 거래를 한 번에 하나씩 yield
-    for row in cursor.execute(sql, params):
-        yield Transaction.from_dict(dict(row))
-```
-
-**CLI에서 사용**:
-```python
-# cli/commands/list_command.py:ListCommand.execute()
-class ListCommand(BaseCommand):
-    def execute(self, limit: int = 10, **kwargs) -> int:
-        """거래 목록 조회 (스트리밍 처리)"""
-        limit = int(limit)
-        transactions = self.service.get_transactions(limit=limit)
-
-        for tx in transactions:
-            print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
-```
-
-#### 메모리 효율성 비교
-
-| 방식 | 메모리 사용 | 처리 시간 |
-|------|-----------|---------|
-| **Without Generator** (전체 로드) | 100만 건 = ~100MB | 느림 (I/O 대기) |
-| **With Generator** (스트리밍) | 최대 1건 = ~1KB | 빠름 (즉시 처리) |
-
----
-
-### 4️⃣ 데코레이터 분리 (Decorator-Based Cross-Cutting Concerns)
-
-**목표**: 공통 기능을 분리하여 코드 중복 제거 + 유지보수 용이
-
-#### 개념
-예외 처리, 실행 로그, 시간 측정 등의 **공통 관심사(Cross-Cutting Concern)**를 데코레이터로 분리합니다.
-
-#### 구현 위치
-- `decorators.py`: `@handle_exceptions`, `@measure_time`, `@log_execution`
-
-#### 실제 코드 예시
-
-**1. 데코레이터 정의**:
-```python
-# decorators.py
-import functools
-import time
-from typing import Callable, Any
-
-def handle_exceptions(func: Callable) -> Callable:
-    """예외를 사용자 친화적 메시지로 변환"""
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs) -> Any:
-        try:
-            return func(*args, **kwargs)
-        except ValueError as e:
-            # 예외를 사용자 메시지로 변환 (스택트레이스 출력 안 함)
-            print(f"[오류] {str(e)}")
-            return None
-        except Exception as e:
-            print(f"[오류] 예기치 않은 오류가 발생했습니다: {str(e)}")
-            return None
-    return wrapper
-
-def measure_time(func: Callable) -> Callable:
-    """함수 실행 시간 측정 (0.1초 이상일 때만 출력)"""
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs) -> Any:
-        start = time.time()
-        result = func(*args, **kwargs)
-        elapsed = time.time() - start
-        
-        if elapsed > 0.1:  # 0.1초 이상일 때만 출력
-            print(f"[시간] {func.__name__}: {elapsed:.3f}초")
-        return result
-    return wrapper
-```
-
-**2. Service 계층 — 예외는 raise하고, Command 계층에서 처리**:
-```python
-# service.py — @handle_exceptions 없이 예외를 발생시키고,
-# 호출하는 Command의 try/except 또는 @handle_exceptions에서 처리
-
-def add_transaction(
-    self,
-    date: str,
-    type_: str,
-    category: str,
-    amount: int,
-    memo: Optional[str] = None,
-    tags: Optional[str] = None,
-) -> Optional[str]:
-    """거래 추가"""
-    # 입력 검증
-    if not self._validate_date(date):
-        raise ValueError(f"날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
-    if type_ not in ['income', 'expense']:
-        raise ValueError(f"타입은 'income' 또는 'expense'여야 합니다.")
-    if amount <= 0:
-        raise ValueError(f"금액은 양수여야 합니다.")
-    
-    # 잔액 검증
-    if type_ == 'expense':
-        current_balance = self.get_current_balance()
-        if current_balance < amount:
-            shortage = amount - current_balance
-            raise ValueError(f"잔액이 부족합니다. 현재 잔액: {current_balance:,}원, 부족액: {shortage:,}원")
-    
-    # 거래 생성 및 저장
-    tx_id = self._generate_transaction_id()
-    tx = Transaction(id=tx_id, date=date, type=type_, category=category, amount=amount, memo=memo, tags=tags)
-    self.repo.add_transaction(tx)
-    return tx_id
-```
-
-**3. 조회 메서드에 @measure_time 적용**:
-```python
-# service.py (line 100-102)
-
-@measure_time  # 실행 시간 자동 측정
-def get_transactions(self, limit: Optional[int] = None) -> List[Transaction]:
-    """거래 목록 조회 (최신순)"""
-    return list(self.repo.stream_transactions(limit=limit))
-
-@measure_time  # 실행 시간 자동 측정
-def search_transactions(
-    self,
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
-    category: Optional[str] = None,
-    type_: Optional[str] = None,
-    query: Optional[str] = None,
-    tag: Optional[str] = None,
-) -> List[Transaction]:
-    """거래 검색"""
-    return list(self.repo.search_transactions(...))
-```
-
-#### 데코레이터 적용 효과
-
-| Before (데코레이터 없음) | After (데코레이터 적용) |
-|----------------------|----------------------|
-| `try/except` 블록이 모든 함수에 반복됨 | Command 계층에서 `@handle_exceptions`로 한 번 정의 |
-| 예외 처리 로직이 비즈니스 로직과 뒤섞임 | Service는 raise만, Command에서 사용자 메시지 변환 |
-| 시간 측정 코드가 함수마다 반복됨 | `@measure_time` 하나로 해결 |
-| 로그 출력이 모든 함수에 흩어져 있음 | 한 곳에서 일괄 관리 |
-
----
-
-### 5️⃣ 100% 타입 힌트 (Type Hints)
-
-**목표**: 함수와 데이터 구조의 계약을 명확히 + IDE 자동완성 + 버그 조기 발견
-
-#### 개념
-모든 함수 매개변수와 반환 타입을 명시하여 코드의 의도를 명확하게 합니다.
-
-#### 실제 코드 예시
-
-**1. 데이터 모델**:
-```python
-# models.py (line 7-42)
-from dataclasses import dataclass
-from typing import Optional
-
-@dataclass
-class Transaction:
-    """거래 내역 모델"""
-    id: str                    # 유일한 식별자 (TX-000001 형식)
-    date: str                  # YYYY-MM-DD
-    type: str                  # 'income' 또는 'expense'
-    category: str              # 등록된 카테고리명
-    amount: int                # 양수 (원)
-    memo: Optional[str] = None # 메모 (선택)
-    tags: Optional[str] = None # 태그 (선택)
-
-    def to_dict(self) -> dict:
-        """딕셔너리로 변환"""
-        return {...}
-    
-    @staticmethod
-    def from_dict(data: dict) -> 'Transaction':
-        """딕셔너리에서 생성"""
-        return Transaction(...)
-```
-
-**2. Service 계층 타입 명시**:
-```python
-# service.py (line 30-53)
-from typing import List, Optional, Dict, Any, Generator
-
-class BudgetService:
-    def __init__(self, repository: AbstractRepository):
-        self.repo = repository
-
-    def get_current_balance(self) -> int:
-        """현재 잔액 계산"""
-        balance: int = 0
-        for tx in self.get_transactions(limit=None):
-            if tx.type == 'income':
-                balance += tx.amount
-            else:
-                balance -= tx.amount
-        return balance
-
-    def add_transaction(
-        self,
-        date: str,
-        type_: str,
-        category: str,
-        amount: int,
-        memo: Optional[str] = None,
-        tags: Optional[str] = None,
-    ) -> Optional[str]:  # 반환 타입: 거래 ID 또는 None
-        """거래 추가"""
-        ...
-        return tx_id
-
-    def search_transactions(
-        self,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
-        category: Optional[str] = None,
-        type_: Optional[str] = None,
-        query: Optional[str] = None,
-        tag: Optional[str] = None,
-    ) -> List[Transaction]:  # 반환 타입: 거래 리스트
-        """거래 검색"""
-        return list(self.repo.search_transactions(...))
-
-    def get_month_summary(self, month: str, top_n: int = 5) -> Dict[str, Any]:
-        """월별 요약"""
-        return {
-            'month': month,
-            'income': ...,
-            'expense': ...,
-            'balance': ...,
-            'category_top': [...],
-            'budget': {...},
-        }
-```
-
-**3. Repository 추상 클래스**:
-```python
-# repository/abstract.py
-from abc import ABC, abstractmethod
-from typing import Generator, Optional, List
-from ..models import Transaction, Category, Budget
-
-class AbstractRepository(ABC):
-    @abstractmethod
-    def add_transaction(self, transaction: Transaction) -> None:
-        pass
-    
-    @abstractmethod
-    def stream_transactions(self, limit: Optional[int] = None) -> Generator[Transaction, None, None]:
-        pass
-    
-    @abstractmethod
-    def search_transactions(
-        self,
-        from_date: Optional[str] = None,
-        to_date: Optional[str] = None,
-        category: Optional[str] = None,
-        type_: Optional[str] = None,
-        query: Optional[str] = None,
-        tag: Optional[str] = None,
-    ) -> Generator[Transaction, None, None]:
-        pass
-    
-    @abstractmethod
-    def update_transaction(self, transaction: Transaction) -> bool:
-        pass
-    
-    @abstractmethod
-    def delete_transaction(self, tx_id: str) -> bool:
-        pass
-```
-
-**4. CLI 명령어 핸들러 (Command 패턴)**:
-```python
-# cli/cli_handler.py — 라우터
-from ..service import BudgetService
-from .commands import AddCommand, ListCommand, SearchCommand, ...
-
-class CLIHandler:
-    def __init__(self, service: BudgetService):
-        self.commands = {
-            'add': AddCommand(service),
-            'list': ListCommand(service),
-            'search': SearchCommand(service),
-            # ...
-        }
-
-    def handle_command(self, argv: list) -> int:
-        parser = parse_args(argv)
-        command = self.commands.get(parser.command)
-        if command:
-            options = dict(parser.args)
-            if parser.sub_command:
-                options['sub_command'] = parser.sub_command
-            return command.execute(**options)
-        return 1
-
-# cli/commands/list_command.py — 개별 명령어
-from typing import List
-from .base_command import BaseCommand
-
-class ListCommand(BaseCommand):
-    def execute(self, limit: int = 10, **kwargs) -> int:
-        """거래 목록 조회"""
-        limit = int(limit)
-        transactions: List[Transaction] = self.service.get_transactions(limit=limit)
-        for tx in transactions:
-            print(f"{tx.id} | {tx.date} | {tx.type:8} | {tx.category:12} | {tx.amount:>12,}")
-        return 0
-```
-
-#### 타입 힌트의 이점
-
-| 이점 | 설명 | 예시 |
-|------|------|------|
-| **IDE 자동완성** | 함수 호출 시 매개변수 자동 완성 | `add_transaction(date=`, `type_=` 자동 제시 |
-| **버그 조기 발견** | 타입 불일치 시 IDE에서 경고 | `add_transaction(amount="1000")` → 타입 오류 경고 |
-| **코드 가독성** | 함수의 입출력이 명확 | `def search() -> List[Transaction]:` |
-| **유지보수 용이** | 함수 사용 시 의도 파악 용이 | 6개월 후 코드 읽을 때 타입 즉시 파악 |
-| **문서화** | 타입이 최고의 문서 | 별도 주석 필요 없음 |
-
----
-
-## ⚡ 성능 최적화
-
-- **인덱싱**: SQLite에서 date, category, type 인덱싱 (빠른 검색)
-- **스트리밍**: 대용량 CSV도 메모리에 한 번에 로드하지 않음
-- **캐싱**: 카테고리 목록은 메모리에 캐시 가능
-- **쿼리 최적화**: WHERE절로 조건 필터링
-
----
-
-## 🐛 오류 처리
-
-모든 오류는 사용자 친화적으로 표시:
-
-```
-[오류] 날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).
-[오류] 잔액이 부족합니다. 현재 잔액: 100,000원, 부족액: 50,000원
-[오류] 거래를 찾을 수 없습니다: TX-999999
-```
-
-**절대 스택트레이스를 출력하지 않습니다.**
-
-종료 코드:
-- 정상: 0
-- 오류: 1
-
----
-
-## 📝 초기 카테고리
-
-애플리케이션 첫 실행 시 기본 카테고리가 자동 생성됩니다:
-
-**Income (수입)**:
-- salary (급여)
-- bonus (보너스)
-- interest (이자)
-- stock_profit (주식 수익)
-- bond_profit (채권 수익)
-- business_profit (사업 수익)
-
-**Expense (지출)**:
-- food (식비)
-- transport (교통)
-- rent (월세)
-- utilities (공과금)
-- entertainment (오락)
-- healthcare (의료)
-- other (기타)
-
----
-
-## 🔐 데이터 안전성
-
-### 원자적 갱신
-update/delete 시에는:
-1. 임시 파일에 작성
-2. 기존 파일 교체 (원자적)
-
-### CSV 동기화
-모든 쓰기 작업 후 CSV도 동시에 갱신하여 백업 유지
-
-### 중복 방지
-import 시 기존 ID는 자동으로 스킵
-
-### 잔액 검증
-- expense 거래 추가 시 현재 잔액 초과 불가
-- 거부 메시지: `[오류] 잔액이 부족합니다. 현재 잔액: XXX원, 부족액: YYY원`
-
----
-
-## 📚 개발 환경
-
-```bash
-# 실행 (CLI 모드)
-python -m budget_app add
-
-# 실행 (GUI 모드)
-python -m budget_app --gui
-
-# 실행 (하이브리드 모드)
-python -m budget_app --hybrid
-
-# 도움말
-python -m budget_app -help
-```
-
----
-
-## 📄 라이선스
-
-이 프로젝트는 교육용입니다.
-
----
-
-**'작은 서비스'란 기능이 많은 게 아니라 예외 상황에서도 데이터가 안전한 것을 말합니다.**
