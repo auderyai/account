@@ -25,11 +25,18 @@ class ImportCommand(BaseCommand):
                 print("[오류] -from <csv파일> 옵션이 필수입니다.")
                 return 1
 
-            # Service 계층에서 CSV 파일 가져오기
-            imported, skipped = self.service.import_transactions(from_path)
+            # Service 계층에서 CSV 파일 가져오기 (부분 성공 허용)
+            imported, skipped, error_report = self.service.import_transactions(from_path)
 
-            # 처리 결과 출력 (imported: 새로 추가, skipped: 중복/오류로 건너뜀)
+            # 처리 결과 출력
             print(f"[완료] {from_path} (imported={imported}, skipped={skipped})")
+
+            # 깨진 행 리포트 출력
+            if error_report:
+                print(f"\n[리포트] 건너뛴 행 상세 ({len(error_report)}건):")
+                for entry in error_report:
+                    print(f"  행 {entry['line']}: id={entry['id']} → {entry['reason']}")
+
             return 0
         except Exception as e:
             print(f"[오류] {str(e)}")

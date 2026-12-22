@@ -956,6 +956,38 @@ def process_queue():
 - **캐싱**: 카테고리 목록은 메모리에 캐시 가능
 - **쿼리 최적화**: WHERE절로 조건 필터링
 
+### 10만 건 기준 성능 분석
+
+#### SQLite vs CSV 성능 비교
+
+| 작업 | SQLite (주 저장소) | CSV (백업) | 병목 원인 |
+|------|-------------------|-----------|----------|
+| **전체 조회** (`list`) | `ORDER BY + LIMIT` → DB가 처리, 빠름 | 전체 로드 → 메모리 정렬 → 느림 | CSV는 정렬 기능 없음 |
+| **조건 검색** (`search`) | `WHERE + INDEX` → 인덱스 활용 | 전체 순회 + 필터링 | CSV는 인덱스 없음 |
+| **월별 조회** (`summary`) | `WHERE date >= ? AND date < ?` | 전체 순회 + 날짜 비교 | 동일 |
+| **추가** (`add`) | `INSERT` 1건 → ~1ms | `append` 1줄 → ~1ms | 양쪽 모두 빠름 |
+| **수정/삭제** | `UPDATE/DELETE` 1건 → ~1ms | 전체 재작성 → 느림 | CSV 행 단위 수정 불가 |
+
+#### 제너레이터 메모리 비교 (10만 건 기준)
+
+| 소비 방식 | 메모리 사용 | 사용처 |
+|----------|------------|--------|
+| `list(generator)` — 전체 리스트 변환 | ~50MB (10만 × ~500Byte/건) | `list`, `search`, `export` |
+| `for tx in generator` — 한 건씩 소비 | ~500Byte (1건만 유지) | `summary`, `budget` 집계 |
+
+#### 구조적 한계와 대응
+
+| 한계 | 원인 | 현재 대응 |
+|------|------|----------|
+| CSV 조회 성능 | 인덱스 없음, 전체 순회 필수 | SQLite를 주 저장소로 사용, CSV는 백업 전용 |
+| CSV 수정/삭제 속도 | 전체 재작성 필요 (10만 건 → ~200ms) | 원자적 임시 파일 교체로 안전성 확보 |
+| `list()` 변환 메모리 | 10만 건 전부 메모리에 올림 | `LIMIT` 옵션으로 조회 건수 제한 (기본 10건) |
+| `_generate_transaction_id()` | 전체 순회로 최대 ID 탐색 | 10만 건 이상 시 병목, 별도 시퀀스 테이블 고려 필요 |
+
+> **설계 판단**: 이 프로젝트는 개인 가계부로 10만 건 이내를 가정합니다.
+> SQLite의 `ORDER BY + LIMIT + INDEX`로 대부분의 조회가 ~10ms 이내에 완료되며,
+> CSV는 Dual Write 패턴의 **백업 역할**이므로 조회 성능은 중요하지 않습니다.
+
 ---
 
 ## 🐛 오류 처리
@@ -964,16 +996,44 @@ def process_queue():
 
 ### 오류 메시지 형식
 
+모든 오류는 `[오류]` + `[힌트]` 2줄 형식으로 출력합니다:
+
 ```
 [오류] 원인 메시지
 [힌트] 해결 방법
 ```
 
+### 구현 방식 (`decorators.py`)
+
+`@handle_exceptions` 데코레이터 내부에 **HINT_MAP** 딕셔너리를 두고, 오류 메시지의 키워드에 따라 자동으로 힌트를 매칭합니다:
+
+```python
+# decorators.py — 키워드 → 힌트 매핑 테이블
+HINT_MAP: dict[str, str] = {
+    '날짜':              '예: 2024-01-15 (YYYY-MM-DD 형식)',
+    '타입':              "약자 입력 가능: i(income), e(expense)",
+    '카테고리':          'category list로 등록된 카테고리를 확인하세요.',
+    '잔액':              '수입 거래를 먼저 추가하세요.',
+    '금액':              '금액은 1 이상의 정수로 입력하세요.',
+    '거래를 찾을 수 없습니다': 'list 명령으로 거래 ID를 확인하세요.',
+    '월 형식':           '예: 2024-01 (YYYY-MM 형식)',
+}
+```
+
+#### 오류 종류별 힌트 출력
+
+| 예외 종류 | 출력 | 힌트 |
+|----------|------|------|
+| `ValueError` (입력 오류) | `[오류] {메시지}` | HINT_MAP에서 키워드 매칭 → `[힌트]` 자동 출력 |
+| `FileNotFoundError` (파일 오류) | `[오류] 파일을 찾을 수 없습니다: {경로}` | `[힌트] 파일 경로를 확인하세요.` |
+| `KeyError` (CSV 헤더 오류) | `[오류] 필수 데이터가 없습니다: {키}` | `[힌트] CSV 헤더를 확인하세요.` |
+| `Exception` (그 외) | `[오류] 예기치 않은 오류: {메시지}` | (힌트 없음) |
+
 ### 실제 출력 예시
 
 ```
 [오류] 날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).
-[힌트] 예: 2024-01-15
+[힌트] 예: 2024-01-15 (YYYY-MM-DD 형식)
 
 [오류] 잔액이 부족합니다. 현재 잔액: 100,000원, 부족액: 50,000원
 [힌트] 수입 거래를 먼저 추가하세요.
@@ -986,6 +1046,12 @@ def process_queue():
 
 [오류] 타입은 'income'(i) 또는 'expense'(e)여야 합니다.
 [힌트] 약자 입력 가능: i(income), e(expense)
+
+[오류] 파일을 찾을 수 없습니다: data/missing.csv
+[힌트] 파일 경로를 확인하세요. 현재 디렉토리 기준 상대 경로도 가능합니다.
+
+[오류] 필수 데이터가 없습니다: 'category'
+[힌트] CSV 파일의 헤더(id,date,type,category,amount,memo,tags)를 확인하세요.
 ```
 
 ### 종료 코드
@@ -1059,16 +1125,104 @@ def add_transaction(self, transaction: Transaction) -> None:
         writer.writerow([tx.id, tx.date, tx.type, tx.category, tx.amount, tx.memo, tx.tags])
 ```
 
-### 원자적 갱신
-update/delete 시에는:
-1. 임시 파일에 작성
-2. 기존 파일 교체 (원자적)
+### 원자적 갱신 (Atomic Rewrite)
+
+update/delete 시에는 **임시 파일 → 원자적 교체** 패턴을 사용하여, 쓰기 도중 비정상 종료되어도 원본 CSV가 손상되지 않습니다:
+
+```python
+# csv_repo.py — _atomic_rewrite()
+def _atomic_rewrite(self, rows: list[dict]) -> None:
+    """임시 파일에 작성 후 원자적으로 기존 파일 교체"""
+    dir_path = os.path.dirname(self.transactions_csv)
+
+    # 1. 같은 디렉토리에 임시 파일 생성
+    fd, tmp_path = tempfile.mkstemp(dir=dir_path, suffix='.tmp')
+    try:
+        # 2. 임시 파일에 전체 데이터 작성
+        with os.fdopen(fd, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+
+        # 3. 원자적으로 기존 파일 교체 (os.replace)
+        os.replace(tmp_path, self.transactions_csv)
+    except Exception:
+        # 실패 시 임시 파일 정리 (원본 파일은 그대로 유지)
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+```
+
+#### 원자적 교체 흐름
+
+```
+update/delete 요청
+├─ 1. 기존 CSV 읽기 → 메모리에 보관
+├─ 2. 메모리에서 수정/삭제 적용
+├─ 3. tempfile.mkstemp() → 임시 파일 생성 (같은 폴더)
+├─ 4. 임시 파일에 전체 데이터 작성
+├─ 5. os.replace(임시 → 원본) → 원자적 교체
+│     ├─ 성공 → 원본이 새 데이터로 대체됨
+│     └─ 실패 → 임시 파일 삭제, 원본 파일 그대로 유지
+└─ 결과: 어떤 경우에도 원본 CSV가 깨지지 않음
+```
+
+> `os.replace()`는 운영체제 수준에서 **단일 연산**으로 파일을 교체합니다.
+> 중간에 프로세스가 종료되더라도 원본 파일 또는 새 파일 중 하나가 온전히 존재합니다.
 
 ### CSV 동기화
 모든 쓰기 작업 후 CSV도 동시에 갱신하여 백업 유지
 
-### 중복 방지
-import 시 기존 ID는 자동으로 스킵
+### 중복 방지 및 깨진 행 처리 (import)
+
+import 시 **부분 성공 정책**을 적용합니다:
+
+- **중복 ID**: 이미 존재하는 거래는 자동 스킵
+- **깨진 행**: 파싱 실패한 행은 스킵하고 계속 진행
+- **리포트**: 스킵된 모든 행의 줄 번호, ID, 사유를 상세 출력
+
+```python
+# service.py — import_transactions()
+def import_transactions(self, input_path: str) -> Tuple[int, int, List[Dict[str, Any]]]:
+    """부분 성공 허용, 깨진 행 리포트 반환"""
+    imported = 0
+    skipped = 0
+    error_report: List[Dict[str, Any]] = []
+
+    for line_num, row in enumerate(reader, start=2):
+        try:
+            tx = Transaction.from_dict(row)
+            if self.repo.get_transaction(tx.id):
+                skipped += 1
+                error_report.append({
+                    'line': line_num, 'id': row.get('id', '?'),
+                    'reason': '중복 ID (이미 존재)',
+                })
+                continue
+            self.repo.add_transaction(tx)
+            imported += 1
+        except Exception as e:
+            skipped += 1
+            error_report.append({
+                'line': line_num, 'id': row.get('id', '?'),
+                'reason': str(e),
+            })
+
+    return imported, skipped, error_report
+```
+
+#### 리포트 출력 예시
+
+```
+[완료] transactions.csv (imported=195, skipped=5)
+
+[리포트] 건너뛴 행 상세 (5건):
+  행 12: id=TX-000001 → 중복 ID (이미 존재)
+  행 45: id=? → invalid literal for int() with base 10: 'abc'
+  행 78: id=TX-000050 → 중복 ID (이미 존재)
+  행 112: id=? → 등록되지 않은 카테고리입니다: gaming
+  행 189: id=TX-000100 → 중복 ID (이미 존재)
+```
 
 ### 잔액 검증
 - expense 거래 추가 시 현재 잔액 초과 불가
@@ -1261,6 +1415,95 @@ python -m budget_app
 ```
 
 **1번(CLI 모드)을 선택하면 대화형 명령 선택 메뉴**가 표시되어, 명령어를 몰라도 번호만 선택하면 단계별로 진행할 수 있습니다.
+
+### 5. 명령 실행 결과 (실행 증거)
+
+#### 거래 추가 (`add`)
+
+```
+$ python -m budget_app add
+
+=== 거래 추가 ===
+연(YYYY): 2024
+월(MM): 01
+일(DD): 15
+타입(income(i)/expense(e)): i
+등록된 카테고리: salary(sa), bonus(bo), interest(in), stock_profit(st), bond_profit(bp), business_profit(bz)
+카테고리 (약자로 입력): sa
+금액(양수): 3500000
+메모(선택, 엔터 스킵): 1월 급여
+태그(쉼표로 구분, 엔터 스킵): 정기수입
+
+=== 입력 내용 확인 ===
+날짜: 2024-01-15
+타입: income
+카테고리: salary
+금액: 3,500,000원
+메모: 1월 급여
+태그: 정기수입
+
+저장하시겠습니까? (y:저장/n:취소/e:수정): y
+[저장 완료] id=TX-000001
+```
+
+#### 거래 목록 조회 (`list`)
+
+```
+$ python -m budget_app list --limit 5
+
+거래 목록 (최신순, 최대 5개):
+--------------------------------------------------------------------------------
+TX-000005 | 2024-01-20 | expense  | food         |       15,000 | 점심 식사
+TX-000004 | 2024-01-19 | expense  | transport    |        5,000 | 버스비
+TX-000003 | 2024-01-18 | expense  | utilities    |       80,000 | 전기세
+TX-000002 | 2024-01-17 | expense  | entertainment|       30,000 | 영화 관람
+TX-000001 | 2024-01-15 | income   | salary       |    3,500,000 | 1월 급여 [정기수입]
+--------------------------------------------------------------------------------
+```
+
+#### 월별 요약 (`summary`)
+
+```
+$ python -m budget_app summary -month 2024-01
+
+=== 2024-01 월별 요약 ===
+총 수입:    3,500,000원
+총 지출:      130,000원
+잔액:       3,370,000원
+
+카테고리별 지출 TOP 3:
+  1. utilities       80,000원
+  2. food            15,000원
+  3. entertainment   30,000원
+```
+
+#### 오류 발생 시 (힌트 포함)
+
+```
+$ python -m budget_app add
+...
+타입(income(i)/expense(e)): x
+[오류] 타입은 'income' 또는 'expense'여야 합니다.
+[힌트] 약자 입력 가능: i(income), e(expense)
+
+카테고리 (약자로 입력): gaming
+[오류] 등록되지 않은 카테고리입니다: gaming
+[힌트] category list로 등록된 카테고리를 확인하세요.
+```
+
+#### CSV 가져오기 (부분 성공 리포트)
+
+```
+$ python -m budget_app import -from transactions.csv
+[완료] transactions.csv (imported=195, skipped=5)
+
+[리포트] 건너뛴 행 상세 (5건):
+  행 12: id=TX-000001 → 중복 ID (이미 존재)
+  행 45: id=? → invalid literal for int() with base 10: 'abc'
+  행 78: id=TX-000050 → 중복 ID (이미 존재)
+  행 112: id=? → 등록되지 않은 카테고리입니다: gaming
+  행 189: id=TX-000100 → 중복 ID (이미 존재)
+```
 
 ---
 

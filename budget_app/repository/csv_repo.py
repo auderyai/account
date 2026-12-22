@@ -1,5 +1,7 @@
 """CSV 기반 저장소 구현 (import/export 최적화)"""
 import csv
+import tempfile
+import os
 from pathlib import Path
 from typing import Generator, Optional, List
 from ..models import Transaction, Category, Budget
@@ -109,8 +111,25 @@ class CSVRepository(AbstractRepository):
         for tx in results:
             yield tx
 
+    def _atomic_rewrite(self, rows: list[dict]) -> None:
+        """임시 파일에 작성 후 원자적으로 기존 파일 교체"""
+        fieldnames = ['id', 'date', 'type', 'category', 'amount', 'memo', 'tags']
+        dir_path = os.path.dirname(self.transactions_csv)
+
+        fd, tmp_path = tempfile.mkstemp(dir=dir_path, suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'w', newline='', encoding='utf-8') as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(rows)
+            os.replace(tmp_path, self.transactions_csv)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            raise
+
     def update_transaction(self, transaction: Transaction) -> bool:
-        """거래 수정"""
+        """거래 수정 (임시 파일 → 원자적 교체)"""
         found = False
         updated_rows = []
 
@@ -124,15 +143,12 @@ class CSVRepository(AbstractRepository):
                     updated_rows.append(row)
 
         if found:
-            with open(self.transactions_csv, 'w', newline='', encoding='utf-8') as f:
-                writer = csv.DictWriter(f, fieldnames=['id', 'date', 'type', 'category', 'amount', 'memo', 'tags'])
-                writer.writeheader()
-                writer.writerows(updated_rows)
+            self._atomic_rewrite(updated_rows)
 
         return found
 
     def delete_transaction(self, tx_id: str) -> bool:
-        """거래 삭제"""
+        """거래 삭제 (임시 파일 → 원자적 교체)"""
         found = False
         updated_rows = []
 
@@ -145,10 +161,7 @@ class CSVRepository(AbstractRepository):
                     found = True
 
         if found:
-            with open(self.transactions_csv, 'w', newline='', encoding='utf-8') as f:
-                writer = csv.DictWriter(f, fieldnames=['id', 'date', 'type', 'category', 'amount', 'memo', 'tags'])
-                writer.writeheader()
-                writer.writerows(updated_rows)
+            self._atomic_rewrite(updated_rows)
 
         return found
 

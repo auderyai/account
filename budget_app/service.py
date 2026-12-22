@@ -291,8 +291,8 @@ class BudgetService:
 
         return len(transactions)
 
-    def import_transactions(self, input_path: str) -> Tuple[int, int]:
-        """거래 가져오기 (CSV)"""
+    def import_transactions(self, input_path: str) -> Tuple[int, int, List[Dict[str, Any]]]:
+        """거래 가져오기 (CSV) — 부분 성공 허용, 깨진 행 리포트 반환"""
         import csv
         from pathlib import Path
 
@@ -302,22 +302,32 @@ class BudgetService:
 
         imported = 0
         skipped = 0
+        error_report: List[Dict[str, Any]] = []
 
         with open(input_file, 'r', newline='', encoding='utf-8') as f:
             reader = csv.DictReader(f)
-            for row in reader:
+            for line_num, row in enumerate(reader, start=2):
                 try:
                     tx = Transaction.from_dict(row)
-                    # 중복 체크
                     if self.repo.get_transaction(tx.id):
                         skipped += 1
+                        error_report.append({
+                            'line': line_num,
+                            'id': row.get('id', '?'),
+                            'reason': '중복 ID (이미 존재)',
+                        })
                         continue
                     self.repo.add_transaction(tx)
                     imported += 1
-                except Exception:
+                except Exception as e:
                     skipped += 1
+                    error_report.append({
+                        'line': line_num,
+                        'id': row.get('id', '?'),
+                        'reason': str(e),
+                    })
 
-        return imported, skipped
+        return imported, skipped, error_report
 
     # ===== 헬퍼 메서드 =====
 
