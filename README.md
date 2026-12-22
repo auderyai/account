@@ -357,117 +357,279 @@ class ListCommand(BaseCommand):
 **목표**: 공통 기능을 분리하여 코드 중복 제거 + 유지보수 용이
 
 #### 개념
-예외 처리, 실행 로그, 시간 측정 등의 **공통 관심사(Cross-Cutting Concern)**를 데코레이터로 분리합니다.
 
-#### 구현 위치
-- `decorators.py`: `@handle_exceptions`, `@measure_time`, `@log_execution`
+예외 처리, 실행 로그, 시간 측정 등의 **횡단 관심사(Cross-Cutting Concern)**를 데코레이터로 분리합니다.
+데코레이터는 함수를 **감싸는 함수**로, 원래 함수의 코드를 수정하지 않고 실행 전후에 공통 기능을 추가합니다.
 
-#### 실제 코드 예시
-
-**1. 데코레이터 정의**:
 ```python
-# decorators.py
-import functools
-import time
-from typing import Callable, Any
+@데코레이터       # ← 이 한 줄이
+def 원래함수():   #    원래함수 = 데코레이터(원래함수) 와 같다
+    ...
+```
 
+#### 정의 위치: `decorators.py` (1개 파일, 3개 데코레이터)
+
+모든 데코레이터는 `budget_app/decorators.py` **한 파일**에 정의되어 있습니다.
+
+#### 데코레이터 ① `@handle_exceptions` — 예외 처리
+
+```python
+# decorators.py (line 7-25)
 def handle_exceptions(func: Callable) -> Callable:
-    """예외를 사용자 친화적 메시지로 변환"""
+    """예외 처리 데코레이터: 스택트레이스 대신 사용자 친화적 메시지 출력"""
     @functools.wraps(func)
-    def wrapper(*args, **kwargs) -> Any:
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
-            return func(*args, **kwargs)
+            return func(*args, **kwargs)       # 원래 함수 실행
         except ValueError as e:
-            # 예외를 사용자 메시지로 변환 (스택트레이스 출력 안 함)
-            print(f"[오류] {str(e)}")
+            print(f"[오류] {str(e)}")            # ValueError → 메시지 출력
+            return None
+        except FileNotFoundError as e:
+            print(f"[오류] 파일을 찾을 수 없습니다: {str(e)}")
+            return None
+        except KeyError as e:
+            print(f"[오류] 필수 데이터가 없습니다: {str(e)}")
             return None
         except Exception as e:
             print(f"[오류] 예기치 않은 오류가 발생했습니다: {str(e)}")
             return None
     return wrapper
+```
 
+**처리하는 예외 4종:**
+
+| 예외 | 출력 형식 | 예시 |
+|------|----------|------|
+| `ValueError` | `[오류] {메시지}` | `[오류] 금액은 양수여야 합니다.` |
+| `FileNotFoundError` | `[오류] 파일을 찾을 수 없습니다: {경로}` | `[오류] 파일을 찾을 수 없습니다: data/tx.csv` |
+| `KeyError` | `[오류] 필수 데이터가 없습니다: {키}` | `[오류] 필수 데이터가 없습니다: 'category'` |
+| `Exception` (그 외) | `[오류] 예기치 않은 오류가 발생했습니다: {메시지}` | 모든 미예상 오류 |
+
+#### 데코레이터 ② `@measure_time` — 실행 시간 측정
+
+```python
+# decorators.py (line 39-49)
 def measure_time(func: Callable) -> Callable:
-    """함수 실행 시간 측정 (0.1초 이상일 때만 출력)"""
+    """실행 시간 측정 데코레이터 (0.1초 이상일 때만 출력)"""
     @functools.wraps(func)
-    def wrapper(*args, **kwargs) -> Any:
-        start = time.time()
-        result = func(*args, **kwargs)
-        elapsed = time.time() - start
-        
-        if elapsed > 0.1:  # 0.1초 이상일 때만 출력
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        start = time.time()              # 시작 시간 기록
+        result = func(*args, **kwargs)   # 원래 함수 실행
+        elapsed = time.time() - start    # 경과 시간 계산
+        if elapsed > 0.1:                # 0.1초 이상일 때만
             print(f"[시간] {func.__name__}: {elapsed:.3f}초")
         return result
     return wrapper
 ```
 
-**2. Service 계층 — 예외는 raise하고, Command 계층에서 처리**:
-```python
-# service.py — @handle_exceptions 없이 예외를 발생시키고,
-# 호출하는 Command의 try/except 또는 @handle_exceptions에서 처리
-
-def add_transaction(
-    self,
-    date: str,
-    type_: str,
-    category: str,
-    amount: int,
-    memo: Optional[str] = None,
-    tags: Optional[str] = None,
-) -> Optional[str]:
-    """거래 추가"""
-    # 입력 검증
-    if not self._validate_date(date):
-        raise ValueError(f"날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
-    if type_ not in ['income', 'expense']:
-        raise ValueError(f"타입은 'income' 또는 'expense'여야 합니다.")
-    if amount <= 0:
-        raise ValueError(f"금액은 양수여야 합니다.")
-    
-    # 잔액 검증
-    if type_ == 'expense':
-        current_balance = self.get_current_balance()
-        if current_balance < amount:
-            shortage = amount - current_balance
-            raise ValueError(f"잔액이 부족합니다. 현재 잔액: {current_balance:,}원, 부족액: {shortage:,}원")
-    
-    # 거래 생성 및 저장
-    tx_id = self._generate_transaction_id()
-    tx = Transaction(id=tx_id, date=date, type=type_, category=category, amount=amount, memo=memo, tags=tags)
-    self.repo.add_transaction(tx)
-    return tx_id
+**출력 예시:**
+```
+[시간] get_transactions: 0.234초     ← 0.1초 이상: 출력
+[시간] get_month_summary: 0.157초    ← 0.1초 이상: 출력
+                                     ← 0.1초 미만: 출력 없음
 ```
 
-**3. 조회 메서드에 @measure_time 적용**:
+#### 데코레이터 ③ `@log_execution` — 실행 로그 (확장 포인트)
+
 ```python
-# service.py (line 100-102)
+# decorators.py (line 28-36)
+def log_execution(func: Callable) -> Callable:
+    """실행 로그 데코레이터"""
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        func_name = func.__name__        # 함수 이름 저장
+        result = func(*args, **kwargs)   # 원래 함수 실행
+        return result
+    return wrapper
+```
 
-@measure_time  # 실행 시간 자동 측정
-def get_transactions(self, limit: Optional[int] = None) -> List[Transaction]:
-    """거래 목록 조회 (최신순)"""
-    return list(self.repo.stream_transactions(limit=limit))
+현재 로그 출력은 비활성화 상태이며, 필요시 `print(f"[로그] {func_name} 실행")` 등을 추가할 수 있는 **확장 포인트**입니다.
 
-@measure_time  # 실행 시간 자동 측정
-def search_transactions(
-    self,
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
-    category: Optional[str] = None,
-    type_: Optional[str] = None,
-    query: Optional[str] = None,
-    tag: Optional[str] = None,
-) -> List[Transaction]:
-    """거래 검색"""
-    return list(self.repo.search_transactions(...))
+#### `functools.wraps`의 역할
+
+모든 데코레이터에 `@functools.wraps(func)`가 적용되어 있습니다:
+
+```python
+# wraps 없으면:
+@handle_exceptions
+def execute(): ...
+print(execute.__name__)   # "wrapper" ← 원래 함수 이름 사라짐
+
+# wraps 있으면:
+print(execute.__name__)   # "execute" ← 원래 함수 이름 유지
+```
+
+`functools.wraps`는 원래 함수의 `__name__`, `__doc__`, `__module__` 등의 메타데이터를 wrapper에 복사합니다.
+이것이 `measure_time`에서 `func.__name__`으로 정확한 함수 이름을 출력할 수 있는 이유입니다.
+
+#### import 경로 (상대 import)
+
+```
+budget_app/
+├── decorators.py              ← 데코레이터 정의
+├── service.py                 ← from .decorators import ...     (. = 1단계)
+├── repository/
+│   └── sqlite_repo.py         ← from ..decorators import ...    (.. = 2단계)
+└── cli/
+    └── commands/
+        ├── base_command.py     ← from ...decorators import ...   (... = 3단계)
+        ├── add_command.py      ← from ...decorators import ...   (... = 3단계)
+        └── (기타 commands)     ← from ...decorators import ...   (... = 3단계)
+```
+
+| 파일 | import 문 | `.` 의미 |
+|------|----------|----------|
+| `service.py` | `from .decorators import handle_exceptions, measure_time` | `.` = `budget_app/` (같은 패키지) |
+| `sqlite_repo.py` | `from ..decorators import measure_time` | `..` = `budget_app/` (1단계 상위) |
+| `base_command.py` | `from ...decorators import handle_exceptions` | `...` = `budget_app/` (2단계 상위) |
+
+점(`.`)의 개수 = **현재 파일에서 `budget_app/` 패키지까지의 거리**입니다.
+
+#### `@handle_exceptions` 적용 위치 — Command 계층 (5곳)
+
+| 파일 | 메서드 | 보호하는 작업 |
+|------|--------|-------------|
+| `add_command.py` | `AddCommand.execute()` | 거래 추가 |
+| `budget_command.py` | `BudgetCommand.execute()` | 예산 설정/조회 |
+| `category_command.py` | `CategoryCommand.execute()` | 카테고리 관리 |
+| `export_command.py` | `ExportCommand.execute()` | CSV 내보내기 |
+| `import_command.py` | `ImportCommand.execute()` | CSV 가져오기 |
+
+#### `@measure_time` 적용 위치 — Service + Repository 계층 (4곳)
+
+| 파일 | 메서드 | 측정하는 작업 |
+|------|--------|-------------|
+| `sqlite_repo.py` | `SQLiteRepository.add_transaction()` | DB INSERT + CSV append |
+| `service.py` | `BudgetService.get_transactions()` | 거래 목록 조회 |
+| `service.py` | `BudgetService.search_transactions()` | 거래 검색 |
+| `service.py` | `BudgetService.get_month_summary()` | 월별 요약 집계 |
+
+#### 계층별 역할 분리
+
+```
+사용자 입력: list
+     │
+     ▼
+┌─ Command 계층 ──────────────────────────────┐
+│  @handle_exceptions                           │  ← 예외를 여기서 잡음
+│  ListCommand.execute()                        │
+│      │                                        │
+│      ▼                                        │
+│  ┌─ Service 계층 ──────────────────────────┐ │
+│  │  @measure_time                           │ │  ← 시간을 여기서 측정
+│  │  service.get_transactions()              │ │
+│  │      │                                   │ │
+│  │      ▼                                   │ │
+│  │  ┌─ Repository 계층 ─────────────────┐  │ │
+│  │  │  @measure_time                     │  │ │  ← 시간을 여기서도 측정
+│  │  │  repo.add_transaction()            │  │ │
+│  │  └────────────────────────────────────┘  │ │
+│  └──────────────────────────────────────────┘ │
+└────────────────────────────────────────────────┘
+```
+
+| 계층 | 적용 데코레이터 | 이유 |
+|------|---------------|------|
+| **Command** (CLI) | `@handle_exceptions` | 사용자와 직접 대면 → 오류 메시지를 여기서 처리 |
+| **Service** (비즈니스 로직) | `@measure_time` | 비즈니스 로직의 성능 병목을 여기서 감지 |
+| **Repository** (저장소) | `@measure_time` | DB/파일 I/O의 성능을 여기서 감지 |
+
+#### `@handle_exceptions` 실행 과정
+
+사용자가 존재하지 않는 카테고리로 거래를 추가할 때:
+
+```
+1. 사용자 입력: 카테고리 "gaming"
+         │
+         ▼
+2. AddCommand.execute()에 @handle_exceptions가 붙어 있으므로
+   실제로는 wrapper()가 실행됨
+         │
+         ▼
+3. wrapper 내부:
+   ┌───────────────────────────────────────────────┐
+   │ try:                                           │
+   │     return func(*args, **kwargs)               │
+   │               │                                │
+   │               ▼                                │
+   │   service.add_transaction(category="gaming")   │
+   │   → repo.category_exists("gaming") → False     │
+   │   → raise ValueError("등록되지 않은 카테고리")  │
+   │               │                                │
+   │               ▼                                │
+   │ except ValueError as e:                        │
+   │     print("[오류] 등록되지 않은 카테고리: gaming") │
+   │     return None          ← 스택트레이스 출력 안 함 │
+   └───────────────────────────────────────────────┘
+```
+
+#### `@measure_time` 실행 과정
+
+사용자가 `list` 명령을 실행할 때:
+
+```
+1. service.get_transactions(limit=10) 호출
+         │
+         ▼
+2. @measure_time의 wrapper 내부:
+   ┌───────────────────────────────────────────────┐
+   │ start = time.time()         # 11:30:00.000     │
+   │                                                 │
+   │ result = func(*args, **kwargs)                  │
+   │   └→ list(repo.stream_transactions(limit=10))   │
+   │   └→ SQLite 쿼리 → 10건 반환                    │
+   │                                                 │
+   │ elapsed = time.time() - start  # 0.234초        │
+   │                                                 │
+   │ if elapsed > 0.1:              # 0.234 > 0.1 ✓  │
+   │     print("[시간] get_transactions: 0.234초")    │
+   │                                                 │
+   │ return result                  # 결과 반환       │
+   └───────────────────────────────────────────────┘
+```
+
+#### Before vs After 비교
+
+**데코레이터 없는 버전** (모든 메서드에 try/except 반복):
+```python
+class AddCommand(BaseCommand):
+    def execute(self, **kwargs) -> int:
+        try:                                     # ← 중복 코드
+            tx_id = self.service.add_transaction(...)
+            return 0
+        except ValueError as e:                  # ← 중복 코드
+            print(f"[오류] {str(e)}")
+            return None
+        except FileNotFoundError as e:           # ← 중복 코드
+            print(f"[오류] 파일을 찾을 수 없습니다: {str(e)}")
+            return None
+        except Exception as e:                   # ← 중복 코드
+            print(f"[오류] 예기치 않은 오류: {str(e)}")
+            return None
+
+# 7개 Command × 15줄 try/except = 105줄 중복
+```
+
+**데코레이터 적용 버전** (`@handle_exceptions` 한 줄로 대체):
+```python
+class AddCommand(BaseCommand):
+    @handle_exceptions                   # ← 이 한 줄이 15줄의 try/except를 대체
+    def execute(self, **kwargs) -> int:
+        tx_id = self.service.add_transaction(...)
+        return 0
+
+# 7개 Command × 1줄 데코레이터 = 7줄 (105줄 → 7줄)
 ```
 
 #### 데코레이터 적용 효과
 
-| Before (데코레이터 없음) | After (데코레이터 적용) |
-|----------------------|----------------------|
-| `try/except` 블록이 모든 함수에 반복됨 | Command 계층에서 `@handle_exceptions`로 한 번 정의 |
-| 예외 처리 로직이 비즈니스 로직과 뒤섞임 | Service는 raise만, Command에서 사용자 메시지 변환 |
-| 시간 측정 코드가 함수마다 반복됨 | `@measure_time` 하나로 해결 |
-| 로그 출력이 모든 함수에 흩어져 있음 | 한 곳에서 일괄 관리 |
+| 항목 | Before (데코레이터 없음) | After (데코레이터 적용) |
+|------|----------------------|----------------------|
+| **예외 처리** | 7개 Command에 `try/except` 15줄씩 반복 (105줄) | `@handle_exceptions` 한 줄 × 7 (7줄) |
+| **로직 비율** | 비즈니스 로직 30% + 부가 코드 70% | 비즈니스 로직 60% + 데코레이터 2줄 |
+| **일관성** | Command마다 오류 메시지 형식이 다를 수 있음 | `decorators.py` 한 곳에서 형식 통일 |
+| **변경 용이** | 오류 형식 변경 시 7개 파일 수정 필요 | `decorators.py` 1개 파일만 수정 → 전체 적용 |
+| **시간 측정** | 각 함수에 `time.time()` 코드 반복 | `@measure_time` 한 줄로 해결 |
 
 ---
 
