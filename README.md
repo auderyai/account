@@ -1416,34 +1416,18 @@ python -m budget_app
 
 **1번(CLI 모드)을 선택하면 대화형 명령 선택 메뉴**가 표시되어, 명령어를 몰라도 번호만 선택하면 단계별로 진행할 수 있습니다.
 
-### 5. 명령 실행 결과 (실행 증거)
+### 5. 명령 실행 결과 (실제 캡처)
 
-#### 거래 추가 (`add`)
+> 아래는 실제 프로그램 실행 출력을 그대로 캡처한 결과입니다.
+
+#### 거래 추가 — 일체형 (`add`)
 
 ```
-$ python -m budget_app add
+$ python -m budget_app add -date 2026-12-22 -type income -category salary -amount 3500000 -memo "12월 급여" -tags "정기수입"
+[저장 완료] id=TX-000213
 
-=== 거래 추가 ===
-연(YYYY): 2024
-월(MM): 01
-일(DD): 15
-타입(income(i)/expense(e)): i
-등록된 카테고리: salary(sa), bonus(bo), interest(in), stock_profit(st), bond_profit(bp), business_profit(bz)
-카테고리 (약자로 입력): sa
-금액(양수): 3500000
-메모(선택, 엔터 스킵): 1월 급여
-태그(쉼표로 구분, 엔터 스킵): 정기수입
-
-=== 입력 내용 확인 ===
-날짜: 2024-01-15
-타입: income
-카테고리: salary
-금액: 3,500,000원
-메모: 1월 급여
-태그: 정기수입
-
-저장하시겠습니까? (y:저장/n:취소/e:수정): y
-[저장 완료] id=TX-000001
+$ python -m budget_app add -date 2026-12-22 -type expense -category food -amount 15000 -memo "점심 식사"
+[저장 완료] id=TX-000214
 ```
 
 #### 거래 목록 조회 (`list`)
@@ -1453,56 +1437,107 @@ $ python -m budget_app list --limit 5
 
 거래 목록 (최신순, 최대 5개):
 --------------------------------------------------------------------------------
-TX-000005 | 2024-01-20 | expense  | food         |       15,000 | 점심 식사
-TX-000004 | 2024-01-19 | expense  | transport    |        5,000 | 버스비
-TX-000003 | 2024-01-18 | expense  | utilities    |       80,000 | 전기세
-TX-000002 | 2024-01-17 | expense  | entertainment|       30,000 | 영화 관람
-TX-000001 | 2024-01-15 | income   | salary       |    3,500,000 | 1월 급여 [정기수입]
+TX-000214 | 2026-12-22 | expense  | food         |       15,000 | 점심 식사
+TX-000213 | 2026-12-22 | income   | salary       |    3,500,000 | 12월 급여 [정기수입]
+TX-000116 | 2026-12-19 | expense  | food         |       58,000 | 커피
+TX-000089 | 2026-12-19 | income   | business_profit |    1,912,000 | 외주수익 [investment]
+TX-000013 | 2026-12-19 | expense  | food         |      600,000 | over budget
+--------------------------------------------------------------------------------
+```
+
+#### 거래 검색 (`search`)
+
+```
+$ python -m budget_app search -category food -from 2026-12-01 -to 2026-12-31
+
+검색 결과 (5개):
+--------------------------------------------------------------------------------
+TX-000214 | 2026-12-22 | expense  | food         |       15,000 | 점심 식사
+TX-000013 | 2026-12-19 | expense  | food         |      600,000 | over budget
+TX-000116 | 2026-12-19 | expense  | food         |       58,000 | 커피
+TX-000010 | 2026-12-17 | expense  | food         |       20,000 | lunch
+TX-000008 | 2026-12-16 | expense  | food         |       15,000 | lunch
 --------------------------------------------------------------------------------
 ```
 
 #### 월별 요약 (`summary`)
 
 ```
-$ python -m budget_app summary -month 2024-01
+$ python -m budget_app summary -month 2026-12 -top 5
 
-=== 2024-01 월별 요약 ===
-총 수입:    3,500,000원
-총 지출:      130,000원
-잔액:       3,370,000원
+=== 2026-12 월별 요약 ===
+총 수입: 16,246,000원
+총 지출: 1,287,000원
+잔액: 14,959,000원
 
-카테고리별 지출 TOP 3:
-  1. utilities       80,000원
-  2. food            15,000원
-  3. entertainment   30,000원
+예산: 1,610,000원 (사용률 79.9%) [정상]
+
+지출 TOP 5
+1) food            708,000원
+2) entertainment    237,000원
+3) healthcare      165,000원
+4) utilities       109,000원
+5) transport        68,000원
 ```
 
-#### 오류 발생 시 (힌트 포함)
+#### 카테고리 조회 (`category list`)
 
 ```
-$ python -m budget_app add
-...
-타입(income(i)/expense(e)): x
-[오류] 타입은 'income' 또는 'expense'여야 합니다.
-[힌트] 약자 입력 가능: i(income), e(expense)
+$ python -m budget_app category list
 
-카테고리 (약자로 입력): gaming
+등록된 카테고리:
+- bond_profit
+- bonus
+- business_profit
+- entertainment
+- food
+- healthcare
+- interest
+- other
+- rent
+- salary
+- stock_profit
+- transport
+- utilities
+```
+
+#### 거래 수정 (`update`)
+
+```
+$ python -m budget_app update -id TX-000214 -amount 18000 -memo "점심 식사 (수정)"
+[수정 완료] TX-000214
+```
+
+#### 거래 삭제 (`delete`)
+
+```
+$ python -m budget_app delete -id TX-000214
+[삭제 완료] TX-000214
+```
+
+#### CSV 내보내기 (`export`)
+
+```
+$ python -m budget_app export -out output.csv -month 2026-12
+[완료] output.csv (28 records)
+```
+
+#### 오류 발생 시 — `[오류]` + `[힌트]` 출력 (실제 캡처)
+
+```
+$ python -m budget_app add -date 2026-13-01 -type income -category salary -amount 100000
+[오류] 날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).
+[힌트] 예: 2024-01-15 (YYYY-MM-DD 형식)
+
+$ python -m budget_app add -date 2026-12-22 -type income -category gaming -amount 100000
 [오류] 등록되지 않은 카테고리입니다: gaming
 [힌트] category list로 등록된 카테고리를 확인하세요.
-```
 
-#### CSV 가져오기 (부분 성공 리포트)
+$ python -m budget_app delete -id TX-999999
+[오류] 거래를 찾을 수 없습니다: TX-999999
 
-```
-$ python -m budget_app import -from transactions.csv
-[완료] transactions.csv (imported=195, skipped=5)
-
-[리포트] 건너뛴 행 상세 (5건):
-  행 12: id=TX-000001 → 중복 ID (이미 존재)
-  행 45: id=? → invalid literal for int() with base 10: 'abc'
-  행 78: id=TX-000050 → 중복 ID (이미 존재)
-  행 112: id=? → 등록되지 않은 카테고리입니다: gaming
-  행 189: id=TX-000100 → 중복 ID (이미 존재)
+$ python -m budget_app summary -month 2026-13
+[오류] 월 형식이 올바르지 않습니다 (YYYY-MM).
 ```
 
 ---

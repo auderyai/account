@@ -9,7 +9,35 @@ class AddCommand(BaseCommand):
 
     @handle_exceptions
     def execute(self, **kwargs) -> int:
-        """대화형 입력으로 거래 추가"""
+        """거래 추가 (일체형 CLI 인자 또는 대화형 입력)"""
+        # 일체형 모드: 필수 인자가 모두 있으면 대화 없이 바로 저장
+        date = kwargs.get('date')
+        type_ = kwargs.get('type')
+        category = kwargs.get('category')
+        amount_str = kwargs.get('amount')
+        memo = kwargs.get('memo')
+        tags = kwargs.get('tags')
+
+        if date and type_ and category and amount_str:
+            # 타입 약자 변환
+            if type_ in self.TYPE_ABBR_MAP:
+                type_ = self.TYPE_ABBR_MAP[type_]
+            # 카테고리 약자 변환
+            abbr_map = self._get_category_abbr_map()
+            if category in abbr_map:
+                category = abbr_map[category]
+
+            amount = int(amount_str)
+            tx_id = self.service.add_transaction(date, type_, category, amount, memo, tags)
+            if tx_id:
+                print(f"[저장 완료] id={tx_id}")
+                warning = self.service.check_budget_warning(date)
+                if warning:
+                    print(warning)
+                return 0
+            return 1
+
+        # 대화형 모드: 인자가 부족하면 단계별 입력
         try:
             print("\n=== 거래 추가 ===")
 
