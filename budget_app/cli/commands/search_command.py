@@ -7,22 +7,22 @@ class SearchCommand(BaseCommand):
     """거래 검색 (다양한 조건으로 필터링)"""
 
     def execute_interactive(self) -> int:
-        """대화형: 검색 조건을 단계별로 입력"""
+        """대화형: 검색 조건을 단계별로 입력 (각 단계에서 오류 검증)"""
         print("검색 조건을 입력하세요 (엔터로 스킵하면 해당 조건 무시):\n")
 
-        from_date = input("  시작 날짜 (YYYY-MM-DD): ").strip() or None
-        to_date = input("  종료 날짜 (YYYY-MM-DD): ").strip() or None
+        from_date = self._input_date("  시작 날짜 (YYYY-MM-DD, 엔터 스킵): ", required=False)
+        to_date = self._input_date("  종료 날짜 (YYYY-MM-DD, 엔터 스킵): ", required=False)
 
-        categories = self.service.get_categories()
-        abbr_map = self._get_category_abbr_map()
-        print(f"  등록된 카테고리: {self._format_categories_with_abbr(categories)}")
-        category = input("  카테고리 (약자 가능): ").strip() or None
+        if from_date and to_date and from_date > to_date:
+            print("[경고] 시작 날짜가 종료 날짜보다 늦습니다. 자동으로 교환합니다.")
+            from_date, to_date = to_date, from_date
 
-        print("  타입: income(i) / expense(e)")
-        type_ = input("  타입: ").strip() or None
+        category = self._input_category("  카테고리 (약자 가능, 엔터 스킵): ", required=False)
 
-        q = input("  메모 키워드: ").strip() or None
-        tag = input("  태그: ").strip() or None
+        type_ = self._input_type("  타입 income(i)/expense(e) (엔터 스킵): ", required=False)
+
+        q = input("  메모 키워드 (엔터 스킵): ").strip() or None
+        tag = input("  태그 (엔터 스킵): ").strip() or None
 
         return self.execute(
             from_date=from_date, to_date=to_date,

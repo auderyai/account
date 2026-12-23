@@ -8,11 +8,8 @@ class ImportCommand(BaseCommand):
     """거래 가져오기 (CSV 파일)"""
 
     def execute_interactive(self) -> int:
-        """대화형: CSV 파일 경로 입력"""
-        from_path = input("가져올 CSV 파일 경로: ").strip()
-        if not from_path:
-            print("[오류] 파일 경로는 필수입니다.")
-            return 1
+        """대화형: CSV 파일 경로 입력 (존재 여부 검증)"""
+        from_path = self._input_file_path("가져올 CSV 파일 경로: ", must_exist=True)
         return self.execute(**{'from': from_path})
 
     @handle_exceptions

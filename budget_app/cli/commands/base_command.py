@@ -58,3 +58,128 @@ class BaseCommand(ABC):
             return True
         except ValueError:
             return False
+
+    def _validate_month(self, month_str: str) -> bool:
+        """월 형식 검증 (YYYY-MM, 정확히 7자리)"""
+        import re
+        if not re.match(r'^\d{4}-\d{2}$', month_str):
+            return False
+        try:
+            from datetime import datetime
+            datetime.strptime(month_str, '%Y-%m')
+            return True
+        except ValueError:
+            return False
+
+    def _input_date(self, prompt: str, required: bool = True) -> Optional[str]:
+        """날짜 입력 (검증 포함, required=False면 엔터로 스킵 가능)"""
+        while True:
+            value = input(prompt).strip()
+            if not value:
+                if required:
+                    print("[오류] 필수 입력입니다. 날짜를 입력하세요. (형식: YYYY-MM-DD)")
+                    continue
+                return None
+            if self._validate_date(value):
+                return value
+            print("[오류] 날짜 형식이 올바르지 않습니다. (예: 2026-12-23)")
+
+    def _input_month(self, prompt: str, required: bool = True) -> Optional[str]:
+        """월 입력 (검증 포함, required=False면 엔터로 스킵 가능)"""
+        while True:
+            value = input(prompt).strip()
+            if not value:
+                if required:
+                    print("[오류] 필수 입력입니다. 월을 입력하세요. (형식: YYYY-MM)")
+                    continue
+                return None
+            if self._validate_month(value):
+                return value
+            print("[오류] 월 형식이 올바르지 않습니다. (예: 2026-12)")
+
+    def _input_int(self, prompt: str, positive: bool = True, required: bool = True) -> Optional[int]:
+        """정수 입력 (검증 포함)"""
+        while True:
+            value = input(prompt).strip()
+            if not value:
+                if required:
+                    print("[오류] 필수 입력입니다. 숫자를 입력하세요.")
+                    continue
+                return None
+            try:
+                num = int(value)
+                if positive and num <= 0:
+                    print("[오류] 양수를 입력하세요.")
+                    continue
+                return num
+            except ValueError:
+                print("[오류] 숫자만 입력 가능합니다.")
+
+    def _input_type(self, prompt: str, required: bool = True) -> Optional[str]:
+        """타입 입력 (income/expense 검증 포함)"""
+        while True:
+            value = input(prompt).strip().lower()
+            if not value:
+                if required:
+                    print("[오류] 필수 입력입니다. income(i) 또는 expense(e)를 입력하세요.")
+                    continue
+                return None
+            if value in self.TYPE_ABBR_MAP:
+                return self.TYPE_ABBR_MAP[value]
+            if value in ['income', 'expense']:
+                return value
+            print("[오류] 'income'(i) 또는 'expense'(e)만 입력 가능합니다.")
+
+    def _input_category(self, prompt: str, type_filter: Optional[str] = None, required: bool = True) -> Optional[str]:
+        """카테고리 입력 (존재 여부 검증 포함)"""
+        categories = self.service.get_categories(type_=type_filter) if type_filter else self.service.get_categories()
+        print(f"  등록된 카테고리: {self._format_categories_with_abbr(categories)}")
+        abbr_map = self._get_category_abbr_map()
+        while True:
+            value = input(prompt).strip().lower()
+            if not value:
+                if required:
+                    print("[오류] 필수 입력입니다. 위 카테고리 중 하나를 입력하세요.")
+                    continue
+                return None
+            if value in abbr_map:
+                value = abbr_map[value]
+            if self.service.repo.category_exists(value):
+                return value
+            print(f"[오류] 등록되지 않은 카테고리입니다: {value}")
+            print(f"  사용 가능: {self._format_categories_with_abbr(categories)}")
+
+    def _input_choice(self, prompt: str, valid_range: range) -> int:
+        """번호 선택 입력 (범위 검증 포함)"""
+        while True:
+            value = input(prompt).strip()
+            if value.isdigit() and int(value) in valid_range:
+                return int(value)
+            print(f"[오류] {valid_range.start}~{valid_range.stop - 1} 사이의 번호를 입력하세요.")
+
+    def _input_file_path(self, prompt: str, must_exist: bool = False) -> str:
+        """파일 경로 입력 (존재 여부 검증 포함)"""
+        import os
+        while True:
+            value = input(prompt).strip()
+            if not value:
+                print("[오류] 필수 입력입니다. 파일 경로를 입력하세요.")
+                continue
+            if must_exist and not os.path.isfile(value):
+                print(f"[오류] 파일을 찾을 수 없습니다: {value}")
+                print("  경로를 다시 확인하세요.")
+                continue
+            return value
+
+    def _input_tx_id(self, prompt: str) -> str:
+        """거래 ID 입력 (존재 여부 검증 포함)"""
+        while True:
+            value = input(prompt).strip()
+            if not value:
+                print("[오류] 필수 입력입니다. 거래 ID를 입력하세요. (예: TX-000001)")
+                continue
+            tx = self.service.repo.get_transaction(value)
+            if tx:
+                return value
+            print(f"[오류] 존재하지 않는 거래 ID입니다: {value}")
+            print("  위 거래 목록에서 ID를 확인하세요.")

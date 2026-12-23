@@ -7,9 +7,8 @@ class ListCommand(BaseCommand):
     """거래 목록 조회 (스트리밍 처리)"""
 
     def execute_interactive(self) -> int:
-        """대화형: 조회 건수를 입력받아 목록 조회"""
-        limit_input = input("조회할 건수 (기본 10, 엔터 스킵): ").strip()
-        limit = int(limit_input) if limit_input.isdigit() else 10
+        """대화형: 조회 건수를 입력받아 목록 조회 (오류 검증)"""
+        limit = self._input_int("조회할 건수 (기본 10, 엔터 스킵): ", positive=True, required=False) or 10
         return self.execute(limit=limit)
 
     def execute(self, limit: int = 10, **kwargs) -> int:

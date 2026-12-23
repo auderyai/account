@@ -1,0 +1,51 @@
+id,date,type,category,amount,memo,tags
+TX-900001,2026-12-01,income,salary,3500000,12월 급여,급여
+TX-900002,2026-12-01,income,bonus,500000,연말 보너스,보너스
+TX-900003,2026-12-02,expense,food,15000,점심 식사,식비
+TX-900004,2026-12-02,expense,transport,3000,버스 출퇴근,교통
+TX-900005,2026-12-03,expense,food,25000,저녁 회식,식비
+TX-900006,2026-12-03,expense,entertainment,30000,영화 관람,여가
+TX-900007,2026-12-04,income,interest,120000,정기예금 이자,이자
+TX-900008,2026-12-04,expense,utilities,85000,전기요금,공과금
+TX-900009,2026-12-05,expense,food,12000,아침 식사,식비
+TX-900010,2026-12-05,expense,healthcare,45000,병원 진료비,의료
+TX-900011,2026-12-06,expense,rent,650000,12월 월세,주거
+TX-900012,2026-12-06,expense,food,18000,점심 외식,식비
+TX-900013,2026-12-07,income,stock_profit,250000,주식 배당금,투자
+TX-900014,2026-12-07,expense,transport,55000,주유비,교통
+TX-900015,2026-12-08,expense,food,32000,가족 외식,식비
+TX-900016,2026-12-08,expense,entertainment,15000,도서 구입,여가
+TX-900017,2026-12-09,expense,utilities,45000,가스요금,공과금
+TX-900018,2026-12-09,expense,food,9500,편의점 간식,식비
+TX-900019,2026-12-10,income,business_profit,800000,프리랜서 수입,부수입
+TX-900020,2026-12-10,expense,transport,2500,지하철 요금,교통
+TX-900021,2026-12-11,expense,food,22000,점심 회식,식비
+TX-900022,2026-12-11,expense,healthcare,30000,약국 구매,의료
+TX-900023,2026-12-12,expense,entertainment,50000,콘서트 티켓,여가
+TX-900024,2026-12-12,expense,food,14000,저녁 식사,식비
+TX-900025,2026-12-13,income,bond_profit,180000,채권 이자,투자
+TX-900026,2026-12-13,expense,utilities,65000,수도요금,공과금
+TX-900027,2026-12-14,expense,food,28000,주말 브런치,식비
+TX-900028,2026-12-14,expense,transport,8000,택시비,교통
+TX-900029,2026-12-15,income,salary,3500000,15일 급여,급여
+TX-900030,2026-12-15,expense,food,11000,점심 식사,식비
+TX-900031,2026-12-16,expense,entertainment,25000,게임 구매,여가
+TX-900032,2026-12-16,expense,food,16000,저녁 배달,식비
+TX-900033,2026-12-17,expense,healthcare,120000,치과 치료,의료
+TX-900034,2026-12-17,expense,transport,3500,버스비,교통
+TX-900035,2026-12-18,expense,food,19000,점심 외식,식비
+TX-900036,2026-12-18,expense,utilities,110000,인터넷/전화,공과금
+TX-900037,2026-12-19,income,interest,95000,적금 이자,이자
+TX-900038,2026-12-19,expense,food,13500,간식 구매,식비
+TX-900039,2026-12-20,expense,entertainment,40000,헬스장 월회비,운동
+TX-900040,2026-12-20,expense,food,35000,가족 저녁,식비
+TX-900041,2026-12-21,expense,rent,150000,주차장 월세,주거
+TX-900042,2026-12-21,expense,transport,60000,자동차 보험,교통
+TX-900043,2026-12-22,income,stock_profit,320000,주식 매도 수익,투자
+TX-900044,2026-12-22,expense,food,27000,크리스마스 장보기,식비
+TX-900045,2026-12-23,expense,entertainment,80000,선물 구매,크리스마스
+TX-900046,2026-12-23,expense,food,45000,크리스마스 파티,식비
+TX-900047,2026-12-24,income,bonus,1000000,성과급,보너스
+TX-900048,2026-12-24,expense,food,55000,크리스마스 이브 디너,식비
+TX-900049,2026-12-25,expense,entertainment,35000,영화+팝콘,여가
+TX-900050,2026-12-25,expense,food,20000,크리스마스 점심,식비

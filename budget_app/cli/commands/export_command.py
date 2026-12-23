@@ -8,30 +8,24 @@ class ExportCommand(BaseCommand):
     """거래 내보내기 (CSV 파일)"""
 
     def execute_interactive(self) -> int:
-        """대화형: 내보내기 옵션을 단계별로 입력"""
-        out_path = input("내보낼 CSV 파일 경로 (예: export.csv): ").strip()
-        if not out_path:
-            print("[오류] 파일 경로는 필수입니다.")
-            return 1
+        """대화형: 내보내기 옵션을 단계별로 입력 (각 단계에서 오류 검증)"""
+        out_path = self._input_file_path("내보낼 CSV 파일 경로 (예: export.csv): ", must_exist=False)
 
         print("\n범위를 선택하세요:")
         print("  1. 전체 내보내기")
         print("  2. 월별 내보내기")
         print("  3. 기간별 내보내기")
-        choice = input("\n선택 (1-3): ").strip()
+        choice = self._input_choice("\n선택 (1-3): ", range(1, 4))
 
         opts = {'out': out_path}
-        if choice == '2':
-            month = input("월 (YYYY-MM): ").strip()
-            if month:
-                opts['month'] = month
-        elif choice == '3':
-            from_date = input("시작 날짜 (YYYY-MM-DD): ").strip()
-            to_date = input("종료 날짜 (YYYY-MM-DD): ").strip()
-            if from_date:
-                opts['from'] = from_date
-            if to_date:
-                opts['to'] = to_date
+        if choice == 2:
+            opts['month'] = self._input_month("월 (YYYY-MM): ", required=True)
+        elif choice == 3:
+            opts['from'] = self._input_date("시작 날짜 (YYYY-MM-DD): ", required=True)
+            opts['to'] = self._input_date("종료 날짜 (YYYY-MM-DD): ", required=True)
+            if opts['from'] > opts['to']:
+                print("[경고] 시작 날짜가 종료 날짜보다 늦습니다. 자동으로 교환합니다.")
+                opts['from'], opts['to'] = opts['to'], opts['from']
 
         return self.execute(**opts)
 
