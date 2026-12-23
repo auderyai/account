@@ -1022,7 +1022,7 @@ class BudgetGUIApp:
             return
 
         try:
-            imported, skipped = self.service.import_transactions(file_path)
+            imported, skipped, error_report = self.service.import_transactions(file_path)
             message = f"{file_path} (imported={imported}, skipped={skipped})"
             messagebox.showinfo("완료", message)
 
@@ -1389,7 +1389,7 @@ class BudgetGUIApp:
             return
 
         try:
-            imported, skipped = self.service.import_transactions(from_file)
+            imported, skipped, error_report = self.service.import_transactions(from_file)
             self.log_text.insert(tk.END, f"[완료] {from_file} (imported={imported}, skipped={skipped})\n")
             self.refresh_transactions()
         except Exception as e:
