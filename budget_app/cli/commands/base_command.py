@@ -72,30 +72,98 @@ class BaseCommand(ABC):
             return False
 
     def _input_date(self, prompt: str, required: bool = True) -> Optional[str]:
-        """날짜 입력 (검증 포함, required=False면 엔터로 스킵 가능)"""
+        """날짜 입력 (년/월/일 단계별 입력, '-' 자동 생성)"""
+        import calendar
+        print(prompt.rstrip())
         while True:
-            value = input(prompt).strip()
-            if not value:
+            # 년도 입력
+            year = input("  년(YYYY): ").strip()
+            if not year:
                 if required:
-                    print("[오류] 필수 입력입니다. 날짜를 입력하세요. (형식: YYYY-MM-DD)")
+                    print("[오류] 필수 입력입니다. 년도를 입력하세요.")
                     continue
                 return None
-            if self._validate_date(value):
-                return value
-            print("[오류] 날짜 형식이 올바르지 않습니다. (예: 2026-12-23)")
+            if not year.isdigit() or len(year) != 4:
+                print("[오류] 년도는 4자리 숫자여야 합니다. (예: 2026)")
+                continue
+
+            # 월 입력
+            while True:
+                month = input(f"  월(MM)  [{year}-]: ").strip()
+                if not month:
+                    if not required:
+                        return None
+                    print("[오류] 월을 입력하세요. (01~12)")
+                    continue
+                if not month.isdigit():
+                    print("[오류] 월은 숫자여야 합니다. (01~12)")
+                    continue
+                month_num = int(month)
+                if month_num < 1 or month_num > 12:
+                    print(f"[오류] 월은 01~12 범위여야 합니다. (입력값: {month})")
+                    continue
+                month = month.zfill(2)
+                break
+
+            # 일 입력
+            max_day = calendar.monthrange(int(year), int(month))[1]
+            while True:
+                day = input(f"  일(DD)  [{year}-{month}-]: ").strip()
+                if not day:
+                    if not required:
+                        return None
+                    print(f"[오류] 일을 입력하세요. (01~{max_day})")
+                    continue
+                if not day.isdigit():
+                    print(f"[오류] 일은 숫자여야 합니다. (01~{max_day})")
+                    continue
+                day_num = int(day)
+                if day_num < 1 or day_num > max_day:
+                    print(f"[오류] {year}-{month}월은 01~{max_day}일까지입니다. (입력값: {day})")
+                    continue
+                day = day.zfill(2)
+                break
+
+            date_str = f"{year}-{month}-{day}"
+            print(f"  → {date_str}")
+            return date_str
 
     def _input_month(self, prompt: str, required: bool = True) -> Optional[str]:
-        """월 입력 (검증 포함, required=False면 엔터로 스킵 가능)"""
+        """월 입력 (년/월 단계별 입력, '-' 자동 생성)"""
+        print(prompt.rstrip())
         while True:
-            value = input(prompt).strip()
-            if not value:
+            # 년도 입력
+            year = input("  년(YYYY): ").strip()
+            if not year:
                 if required:
-                    print("[오류] 필수 입력입니다. 월을 입력하세요. (형식: YYYY-MM)")
+                    print("[오류] 필수 입력입니다. 년도를 입력하세요.")
                     continue
                 return None
-            if self._validate_month(value):
-                return value
-            print("[오류] 월 형식이 올바르지 않습니다. (예: 2026-12)")
+            if not year.isdigit() or len(year) != 4:
+                print("[오류] 년도는 4자리 숫자여야 합니다. (예: 2026)")
+                continue
+
+            # 월 입력
+            while True:
+                month = input(f"  월(MM)  [{year}-]: ").strip()
+                if not month:
+                    if not required:
+                        return None
+                    print("[오류] 월을 입력하세요. (01~12)")
+                    continue
+                if not month.isdigit():
+                    print("[오류] 월은 숫자여야 합니다. (01~12)")
+                    continue
+                month_num = int(month)
+                if month_num < 1 or month_num > 12:
+                    print(f"[오류] 월은 01~12 범위여야 합니다. (입력값: {month})")
+                    continue
+                month = month.zfill(2)
+                break
+
+            month_str = f"{year}-{month}"
+            print(f"  → {month_str}")
+            return month_str
 
     def _input_int(self, prompt: str, positive: bool = True, required: bool = True) -> Optional[int]:
         """정수 입력 (검증 포함)"""
