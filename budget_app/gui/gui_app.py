@@ -63,6 +63,7 @@ class BudgetGUIApp:
         self.notebook.pack(fill=tk.BOTH, expand=True)
 
         # 각 탭 생성
+        self._create_home_tab()
         self._create_transaction_tab()
         self._create_category_tab()
         self._create_summary_tab()
@@ -71,6 +72,109 @@ class BudgetGUIApp:
         # 하단: 로그 출력 패널
         if self.hybrid_mode:
             self._create_log_panel()
+
+    def _create_home_tab(self) -> None:
+        """홈 탭 생성 (CLI 스타일 메뉴)"""
+        frame = ttk.Frame(self.notebook)
+        self.notebook.add(frame, text="홈")
+
+        # 메뉴 항목 정의: (번호, 라벨, 설명, 실행 함수)
+        self.home_menu_items = [
+            (1, "거래 추가", "새로운 수입/지출을 기록합니다", self.show_add_transaction_dialog),
+            (2, "거래 목록", "최근 거래 내역을 조회합니다", self._home_show_transactions),
+            (3, "거래 검색", "조건별로 거래를 검색합니다", self.show_search_dialog),
+            (4, "월별 요약", "월별 수입/지출/예산 현황을 봅니다", self._home_show_summary),
+            (5, "예산 설정", "월별 예산을 설정합니다", self.show_add_budget_dialog),
+            (6, "카테고리 관리", "카테고리를 추가/조회/삭제합니다", self._home_show_category),
+            (7, "거래 수정", "기존 거래 내역을 수정합니다", self.show_update_dialog),
+            (8, "거래 삭제", "거래 내역을 삭제합니다", self.show_delete_dialog),
+            (9, "CSV 가져오기", "CSV 파일에서 거래를 가져옵니다", self.import_csv),
+            (10, "CSV 내보내기", "거래를 CSV 파일로 내보냅니다", self.export_csv),
+        ]
+
+        # 타이틀
+        title_frame = ttk.Frame(frame)
+        title_frame.pack(fill=tk.X, padx=10, pady=(15, 5))
+        ttk.Label(title_frame, text="가계부 - 명령 선택",
+                  font=("맑은 고딕", 14, "bold")).pack()
+
+        # 구분선
+        ttk.Separator(frame, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=10, pady=5)
+
+        # 리스트박스 프레임
+        list_frame = ttk.Frame(frame)
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=15, pady=5)
+
+        # 리스트박스
+        self.home_listbox = tk.Listbox(
+            list_frame,
+            font=("Consolas", 12),
+            selectmode=tk.SINGLE,
+            activestyle="dotbox",
+            height=12,
+            bg="#1e1e1e",
+            fg="#ffffff",
+            selectbackground="#264f78",
+            selectforeground="#ffffff",
+        )
+        self.home_listbox.pack(fill=tk.BOTH, expand=True)
+
+        # 메뉴 항목 삽입
+        for num, label, desc, _ in self.home_menu_items:
+            line = f" {num:2d}. {label:<14s}  {desc}"
+            self.home_listbox.insert(tk.END, line)
+
+        # 첫 번째 항목 선택
+        self.home_listbox.selection_set(0)
+
+        # 더블클릭으로 실행
+        self.home_listbox.bind('<Double-1>', self._home_on_double_click)
+        # Enter 키로 실행
+        self.home_listbox.bind('<Return>', self._home_on_double_click)
+
+        # 하단 버튼 프레임
+        button_frame = ttk.Frame(frame)
+        button_frame.pack(fill=tk.X, padx=15, pady=(5, 15))
+
+        select_btn = tk.Button(
+            button_frame, text="선택", command=self._home_on_select,
+            width=15, bg="#4CAF50", fg="white",
+            font=("맑은 고딕", 11, "bold"), cursor="hand2"
+        )
+        select_btn.pack(side=tk.LEFT, padx=5)
+
+        ttk.Label(button_frame,
+                  text="더블클릭 또는 항목 선택 후 [선택] 버튼을 클릭하세요",
+                  font=("맑은 고딕", 9)).pack(side=tk.LEFT, padx=10)
+
+    def _home_on_double_click(self, event=None) -> None:
+        """홈 메뉴 더블클릭 처리"""
+        selection = self.home_listbox.curselection()
+        if selection:
+            idx = selection[0]
+            _, label, _, func = self.home_menu_items[idx]
+            if self.hybrid_mode and hasattr(self, 'log_text'):
+                self.log_text.insert(tk.END, f"[메뉴] {label}\n")
+                self.log_text.see(tk.END)
+            func()
+
+    def _home_on_select(self) -> None:
+        """홈 메뉴 선택 버튼 클릭 처리"""
+        self._home_on_double_click()
+
+    def _home_show_transactions(self) -> None:
+        """홈에서 거래 목록 탭으로 이동"""
+        self.refresh_transactions()
+        self.notebook.select(1)
+
+    def _home_show_summary(self) -> None:
+        """홈에서 요약 탭으로 이동"""
+        self.notebook.select(3)
+
+    def _home_show_category(self) -> None:
+        """홈에서 카테고리 탭으로 이동"""
+        self.refresh_categories()
+        self.notebook.select(2)
 
     def _create_menu_bar(self) -> None:
         """메뉴 바 생성"""
