@@ -468,11 +468,11 @@ class BudgetGUIApp:
                         amount,
                         memo_entry.get() or None,
                     )
-                    # 예산 초과 경고 확인
-                    warning = self.service.check_budget_warning(date_str)
                     success_msg = f"거래 추가 완료: {tx_id}"
-                    if warning:
-                        success_msg += f"\n\n{warning}"
+                    if type_var.get() == 'expense':
+                        warning = self.service.check_budget_warning(date_str)
+                        if warning:
+                            success_msg += f"\n\n{warning}"
 
                     messagebox.showinfo("성공", success_msg)
 

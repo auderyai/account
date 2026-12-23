@@ -31,9 +31,10 @@ class AddCommand(BaseCommand):
             tx_id = self.service.add_transaction(date, type_, category, amount, memo, tags)
             if tx_id:
                 print(f"[저장 완료] id={tx_id}")
-                warning = self.service.check_budget_warning(date)
-                if warning:
-                    print(warning)
+                if type_ == 'expense':
+                    warning = self.service.check_budget_warning(date)
+                    if warning:
+                        print(warning)
                 return 0
             return 1
 
@@ -74,10 +75,10 @@ class AddCommand(BaseCommand):
                     tx_id = self.service.add_transaction(date, type_, category, amount, memo, tags)
                     if tx_id:
                         print(f"[저장 완료] id={tx_id}")
-                        # 예산 초과 경고
-                        warning = self.service.check_budget_warning(date)
-                        if warning:
-                            print(warning)
+                        if type_ == 'expense':
+                            warning = self.service.check_budget_warning(date)
+                            if warning:
+                                print(warning)
                         return 0
                     else:
                         return 1
