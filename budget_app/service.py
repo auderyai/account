@@ -63,8 +63,12 @@ class BudgetService:
     ) -> Optional[str]:
         """거래 추가"""
         # 입력 검증
-        if not self._validate_date(date):
+        try:
+            input_date = datetime.strptime(date, '%Y-%m-%d').date()
+        except ValueError:
             raise ValueError(f"날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
+        if input_date > datetime.now().date():
+            raise ValueError(f"미래 날짜는 입력할 수 없습니다: {date} (오늘: {datetime.now().strftime('%Y-%m-%d')})")
         if type_ not in ['income', 'expense']:
             raise ValueError(f"타입은 'income' 또는 'expense'여야 합니다.")
         if amount <= 0:
@@ -139,8 +143,12 @@ class BudgetService:
 
         # 필드 업데이트 (None이면 기존 값 유지)
         if date:
-            if not self._validate_date(date):
+            try:
+                input_date = datetime.strptime(date, '%Y-%m-%d').date()
+            except ValueError:
                 raise ValueError(f"날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
+            if input_date > datetime.now().date():
+                raise ValueError(f"미래 날짜는 입력할 수 없습니다: {date} (오늘: {datetime.now().strftime('%Y-%m-%d')})")
             tx.date = date
         if type_:
             if type_ not in ['income', 'expense']:
@@ -334,9 +342,11 @@ class BudgetService:
     # ===== 헬퍼 메서드 =====
 
     def _validate_date(self, date_str: str) -> bool:
-        """날짜 형식 검증 (YYYY-MM-DD)"""
+        """날짜 형식 검증 (YYYY-MM-DD) + 미래 날짜 차단"""
         try:
-            datetime.strptime(date_str, '%Y-%m-%d')
+            input_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            if input_date > datetime.now().date():
+                return False
             return True
         except ValueError:
             return False

@@ -8,6 +8,7 @@ def handle_exceptions(func: Callable) -> Callable:
     """예외 처리 데코레이터: 스택트레이스 대신 [오류]+[힌트] 메시지 출력"""
 
     HINT_MAP: dict[str, str] = {
+        '미래 날짜': '오늘 또는 과거 날짜를 입력하세요.',
         '날짜': '예: 2024-01-15 (YYYY-MM-DD 형식)',
         '타입': "약자 입력 가능: i(income), e(expense)",
         '카테고리': 'category list로 등록된 카테고리를 확인하세요.',

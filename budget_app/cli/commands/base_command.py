@@ -72,8 +72,9 @@ class BaseCommand(ABC):
             return False
 
     def _input_date(self, prompt: str, required: bool = True) -> Optional[str]:
-        """날짜 입력 (년/월/일 단계별 입력, '-' 자동 생성)"""
+        """날짜 입력 (년/월/일 단계별 입력, '-' 자동 생성, 미래 날짜 차단)"""
         import calendar
+        from datetime import date as date_cls, datetime as dt_cls
         print(prompt.rstrip())
         while True:
             # 년도 입력
@@ -125,6 +126,15 @@ class BaseCommand(ABC):
                 break
 
             date_str = f"{year}-{month}-{day}"
+
+            # 미래 날짜 차단
+            today = dt_cls.now().date()
+            input_date = date_cls(int(year), int(month), int(day))
+            if input_date > today:
+                print(f"[오류] 미래 날짜는 입력할 수 없습니다: {date_str} (오늘: {today.strftime('%Y-%m-%d')})")
+                print("[힌트] 오늘 또는 과거 날짜를 입력하세요.")
+                continue
+
             print(f"  → {date_str}")
             return date_str
 
