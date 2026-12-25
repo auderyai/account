@@ -90,6 +90,8 @@ class BudgetGUIApp:
             (8, "거래 삭제", "거래 내역을 삭제합니다", self.show_delete_dialog),
             (9, "CSV 가져오기", "CSV 파일에서 거래를 가져옵니다", self.import_csv),
             (10, "CSV 내보내기", "거래를 CSV 파일로 내보냅니다", self.export_csv),
+            (11, "데이터 백업", "타임스탬프 백업을 생성합니다", self._home_backup),
+            (12, "반복 내역 관리", "반복 거래 등록/생성/삭제합니다", self._home_recurring),
         ]
 
         # 타이틀
@@ -175,6 +177,78 @@ class BudgetGUIApp:
         """홈에서 카테고리 탭으로 이동"""
         self.refresh_categories()
         self.notebook.select(2)
+
+    def _home_backup(self) -> None:
+        """홈에서 백업 실행"""
+        import shutil
+        from datetime import datetime as dt
+        try:
+            data_dir = self.service.repo.data_dir
+            timestamp = dt.now().strftime('%Y%m%d_%H%M%S')
+            backup_dir = data_dir / 'backup' / timestamp
+            backup_dir.mkdir(parents=True, exist_ok=True)
+
+            files = ['budget.db', 'transactions.csv', 'categories.csv', 'budgets.csv']
+            copied = 0
+            for fname in files:
+                src = data_dir / fname
+                if src.exists():
+                    shutil.copy2(src, backup_dir / fname)
+                    copied += 1
+
+            messagebox.showinfo("백업 완료", f"백업 위치: {backup_dir}\n파일: {copied}개")
+        except Exception as e:
+            messagebox.showerror("오류", f"백업 실패: {str(e)}")
+
+    def _home_recurring(self) -> None:
+        """홈에서 반복 내역 관리 대화상자"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("반복 내역 관리")
+        dialog.geometry("500x400")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        # 목록 표시
+        list_frame = ttk.Frame(dialog)
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+
+        columns = ('id', 'type', 'category', 'amount', 'day', 'memo')
+        tree = ttk.Treeview(list_frame, columns=columns, show='headings', height=10)
+        for col, heading, width in [
+            ('id', 'ID', 80), ('type', '타입', 60), ('category', '카테고리', 90),
+            ('amount', '금액', 80), ('day', '매월', 40), ('memo', '메모', 100),
+        ]:
+            tree.heading(col, text=heading)
+            tree.column(col, width=width)
+        tree.pack(fill=tk.BOTH, expand=True)
+
+        def refresh_list():
+            for item in tree.get_children():
+                tree.delete(item)
+            for rec in self.service.get_recurring_list():
+                tree.insert('', tk.END, values=(
+                    rec.id, rec.type, rec.category,
+                    f"{rec.amount:,}", f"{rec.day}일", rec.memo or ''
+                ))
+
+        refresh_list()
+
+        # 버튼 프레임
+        btn_frame = ttk.Frame(dialog)
+        btn_frame.pack(fill=tk.X, padx=10, pady=5)
+
+        def on_delete():
+            sel = tree.selection()
+            if not sel:
+                messagebox.showwarning("경고", "삭제할 항목을 선택하세요.", parent=dialog)
+                return
+            rec_id = tree.item(sel[0], 'values')[0]
+            if self.service.delete_recurring(rec_id):
+                messagebox.showinfo("완료", f"삭제 완료: {rec_id}", parent=dialog)
+                refresh_list()
+
+        ttk.Button(btn_frame, text="삭제", command=on_delete).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_frame, text="닫기", command=dialog.destroy).pack(side=tk.RIGHT, padx=5)
 
     def _create_menu_bar(self) -> None:
         """메뉴 바 생성"""

@@ -61,6 +61,38 @@ class Category:
 
 
 @dataclass
+class RecurringTransaction:
+    """반복 거래 모델 (월급/월세 등)"""
+    id: str                    # 반복 거래 ID (RC-000001)
+    type: str                  # 'income' 또는 'expense'
+    category: str              # 카테고리
+    amount: int                # 금액
+    day: int                   # 매월 발생 일자 (1~28)
+    memo: Optional[str] = None # 메모
+
+    def to_dict(self) -> dict:
+        return {
+            'id': self.id,
+            'type': self.type,
+            'category': self.category,
+            'amount': self.amount,
+            'day': self.day,
+            'memo': self.memo or '',
+        }
+
+    @staticmethod
+    def from_dict(data: dict) -> 'RecurringTransaction':
+        return RecurringTransaction(
+            id=data['id'],
+            type=data['type'],
+            category=data['category'],
+            amount=int(data['amount']),
+            day=int(data['day']),
+            memo=data.get('memo') or None,
+        )
+
+
+@dataclass
 class Budget:
     """월별 예산 모델"""
     month: str                 # YYYY-MM

@@ -3,7 +3,7 @@ import sqlite3
 import csv
 from pathlib import Path
 from typing import Generator, Optional, List
-from ..models import Transaction, Category, Budget
+from ..models import Transaction, Category, Budget, RecurringTransaction
 from ..decorators import measure_time
 from .abstract import AbstractRepository
 
@@ -56,6 +56,19 @@ class SQLiteRepository(AbstractRepository):
             CREATE TABLE IF NOT EXISTS budgets (
                 month TEXT PRIMARY KEY,
                 amount INTEGER NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
+        # Recurring 테이블
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS recurring (
+                id TEXT PRIMARY KEY,
+                type TEXT NOT NULL,
+                category TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                day INTEGER NOT NULL,
+                memo TEXT,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         ''')
@@ -295,6 +308,43 @@ class SQLiteRepository(AbstractRepository):
         if row:
             return Budget.from_dict(dict(row))
         return None
+
+    # ===== Recurring 메서드 =====
+
+    def add_recurring(self, rec: RecurringTransaction) -> None:
+        """반복 거래 추가"""
+        cursor = self.conn.cursor()
+        cursor.execute('''
+            INSERT INTO recurring (id, type, category, amount, day, memo)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', (rec.id, rec.type, rec.category, rec.amount, rec.day, rec.memo))
+        self.conn.commit()
+
+    def get_recurring_list(self) -> List[RecurringTransaction]:
+        """반복 거래 목록"""
+        cursor = self.conn.cursor()
+        cursor.execute('SELECT * FROM recurring ORDER BY id')
+        return [RecurringTransaction.from_dict(dict(row)) for row in cursor.fetchall()]
+
+    def delete_recurring(self, rec_id: str) -> bool:
+        """반복 거래 삭제"""
+        cursor = self.conn.cursor()
+        cursor.execute('DELETE FROM recurring WHERE id = ?', (rec_id,))
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def get_next_recurring_id(self) -> str:
+        """다음 반복 거래 ID 생성"""
+        cursor = self.conn.cursor()
+        cursor.execute('SELECT id FROM recurring ORDER BY id DESC LIMIT 1')
+        row = cursor.fetchone()
+        if row:
+            try:
+                num = int(row[0].split('-')[1])
+                return f"RC-{num + 1:06d}"
+            except (IndexError, ValueError):
+                pass
+        return "RC-000001"
 
     def close(self) -> None:
         """연결 종료"""

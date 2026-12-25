@@ -1,7 +1,7 @@
 """비즈니스 로직 계층 (CLI + GUI 공유)"""
 from typing import List, Optional, Tuple, Dict, Any
 from datetime import datetime
-from .models import Transaction, Category, Budget
+from .models import Transaction, Category, Budget, RecurringTransaction
 from .repository.abstract import AbstractRepository
 from .decorators import handle_exceptions, measure_time
 
@@ -338,6 +338,67 @@ class BudgetService:
                     })
 
         return imported, skipped, error_report
+
+    # ===== Recurring 관련 =====
+
+    def add_recurring(self, type_: str, category: str, amount: int, day: int,
+                      memo: Optional[str] = None) -> str:
+        """반복 거래 등록"""
+        if type_ not in ['income', 'expense']:
+            raise ValueError("타입은 'income' 또는 'expense'여야 합니다.")
+        if not self.repo.category_exists(category):
+            raise ValueError(f"등록되지 않은 카테고리입니다: {category}")
+        if amount <= 0:
+            raise ValueError("금액은 양수여야 합니다.")
+        if day < 1 or day > 28:
+            raise ValueError("일자는 1~28 범위여야 합니다.")
+
+        rec_id = self.repo.get_next_recurring_id()
+        rec = RecurringTransaction(id=rec_id, type=type_, category=category,
+                                   amount=amount, day=day, memo=memo)
+        self.repo.add_recurring(rec)
+        return rec_id
+
+    def get_recurring_list(self) -> List[RecurringTransaction]:
+        """반복 거래 목록"""
+        return self.repo.get_recurring_list()
+
+    def delete_recurring(self, rec_id: str) -> bool:
+        """반복 거래 삭제"""
+        return self.repo.delete_recurring(rec_id)
+
+    def generate_recurring(self, month: str) -> int:
+        """특정 월에 반복 거래 자동 생성, 생성 건수 반환"""
+        import calendar
+        year, month_num = map(int, month.split('-'))
+        max_day = calendar.monthrange(year, month_num)[1]
+
+        recurring_list = self.repo.get_recurring_list()
+        generated = 0
+        for rec in recurring_list:
+            day = min(rec.day, max_day)
+            date = f"{year}-{month_num:02d}-{day:02d}"
+
+            # 미래 날짜면 건너뜀
+            if datetime.strptime(date, '%Y-%m-%d').date() > datetime.now().date():
+                continue
+
+            # 중복 방지: 같은 월에 같은 반복 ID 메모가 있으면 건너뜀
+            tag_marker = f"recurring:{rec.id}"
+            existing = self.search_transactions(
+                from_date=f"{month}-01",
+                to_date=f"{month}-{max_day:02d}",
+                tag=tag_marker,
+            )
+            if existing:
+                continue
+
+            self.add_transaction(
+                date=date, type_=rec.type, category=rec.category,
+                amount=rec.amount, memo=rec.memo, tags=tag_marker,
+            )
+            generated += 1
+        return generated
 
     # ===== 헬퍼 메서드 =====
 

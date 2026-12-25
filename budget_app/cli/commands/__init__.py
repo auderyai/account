@@ -10,6 +10,8 @@ from .update_command import UpdateCommand
 from .delete_command import DeleteCommand
 from .import_command import ImportCommand
 from .export_command import ExportCommand
+from .backup_command import BackupCommand
+from .recurring_command import RecurringCommand
 
 __all__ = [
     'BaseCommand',
@@ -23,4 +25,6 @@ __all__ = [
     'DeleteCommand',
     'ImportCommand',
     'ExportCommand',
+    'BackupCommand',
+    'RecurringCommand',
 ]

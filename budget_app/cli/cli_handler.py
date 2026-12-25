@@ -5,7 +5,7 @@ from .parser import parse_args
 from .commands import (
     AddCommand, ListCommand, SearchCommand, SummaryCommand,
     BudgetCommand, CategoryCommand, UpdateCommand, DeleteCommand,
-    ImportCommand, ExportCommand
+    ImportCommand, ExportCommand, BackupCommand, RecurringCommand
 )
 
 
@@ -23,6 +23,8 @@ class CLIHandler:
         ('delete',   '거래 삭제',       '거래 내역을 삭제합니다'),
         ('import',   'CSV 가져오기',    'CSV 파일에서 거래를 가져옵니다'),
         ('export',   'CSV 내보내기',    '거래를 CSV 파일로 내보냅니다'),
+        ('backup',   '데이터 백업',     '타임스탬프 백업을 생성합니다'),
+        ('recurring','반복 내역 관리',  '반복 거래 등록/생성/삭제합니다'),
     ]
 
     def __init__(self, service: BudgetService):
@@ -39,6 +41,8 @@ class CLIHandler:
             'delete': DeleteCommand(service),
             'import': ImportCommand(service),
             'export': ExportCommand(service),
+            'backup': BackupCommand(service),
+            'recurring': RecurringCommand(service),
         }
 
     def run_interactive(self) -> int:
@@ -52,14 +56,14 @@ class CLIHandler:
             print(f"   0. 종료")
             print("-" * 50)
 
-            choice = input("\n실행할 명령 번호를 선택하세요 (0-10): ").strip()
+            choice = input(f"\n실행할 명령 번호를 선택하세요 (0-{len(self.MENU_ITEMS)}): ").strip()
 
             if choice == '0':
                 print("\n프로그램을 종료합니다.")
                 return 0
 
             if not choice.isdigit() or int(choice) < 1 or int(choice) > len(self.MENU_ITEMS):
-                print("[오류] 0~10 사이의 번호를 입력하세요.")
+                print(f"[오류] 0~{len(self.MENU_ITEMS)} 사이의 번호를 입력하세요.")
                 continue
 
             idx = int(choice) - 1
