@@ -374,21 +374,48 @@ def 원래함수():   #    원래함수 = 데코레이터(원래함수) 와 같�
 #### 데코레이터 ① `@handle_exceptions` — 예외 처리
 
 ```python
-# decorators.py (line 7-25)
+# decorators.py (line 7-48)
 def handle_exceptions(func: Callable) -> Callable:
-    """예외 처리 데코레이터: 스택트레이스 대신 사용자 친화적 메시지 출력"""
+    """예외 처리 데코레이터: 스택트레이스 대신 [오류]+[힌트] 메시지 출력"""
+
+    # 오류 메시지 키워드 → 힌트 자동 매칭 테이블
+    # ⚠️ 순서 중요: '미래 날짜'가 '날짜'보다 앞에 위치해야 올바른 힌트가 출력됨
+    HINT_MAP: dict[str, str] = {
+        '미래 날짜': '오늘 또는 과거 날짜를 입력하세요.',
+        '날짜':     '예: 2024-01-15 (YYYY-MM-DD 형식)',
+        '타입':     "약자 입력 가능: i(income), e(expense)",
+        '카테고리':  'category list로 등록된 카테고리를 확인하세요.',
+        '잔액':     '수입 거래를 먼저 추가하세요.',
+        '금액':     '금액은 1 이상의 정수로 입력하세요.',
+        '거래를 찾을 수 없습니다': 'list 명령으로 거래 ID를 확인하세요.',
+        '월 형식':  '예: 2024-01 (YYYY-MM 형식)',
+    }
+
+    def _find_hint(message: str) -> str:
+        """오류 메시지에서 키워드를 찾아 힌트 반환"""
+        for keyword, hint in HINT_MAP.items():
+            if keyword in message:  # 첫 번째 매칭된 키워드의 힌트 반환
+                return hint
+        return ''
+
     @functools.wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
             return func(*args, **kwargs)       # 원래 함수 실행
         except ValueError as e:
-            print(f"[오류] {str(e)}")            # ValueError → 메시지 출력
+            msg = str(e)
+            print(f"[오류] {msg}")              # ValueError → 메시지 출력
+            hint = _find_hint(msg)              # 키워드 매칭으로 힌트 검색
+            if hint:
+                print(f"[힌트] {hint}")          # 매칭된 힌트가 있으면 출력
             return None
         except FileNotFoundError as e:
             print(f"[오류] 파일을 찾을 수 없습니다: {str(e)}")
+            print(f"[힌트] 파일 경로를 확인하세요. 현재 디렉토리 기준 상대 경로도 가능합니다.")
             return None
         except KeyError as e:
             print(f"[오류] 필수 데이터가 없습니다: {str(e)}")
+            print(f"[힌트] CSV 파일의 헤더(id,date,type,category,amount,memo,tags)를 확인하세요.")
             return None
         except Exception as e:
             print(f"[오류] 예기치 않은 오류가 발생했습니다: {str(e)}")
@@ -396,14 +423,15 @@ def handle_exceptions(func: Callable) -> Callable:
     return wrapper
 ```
 
-**처리하는 예외 4종:**
+**처리하는 예외 4종 + 자동 힌트 매칭:**
 
 | 예외 | 출력 형식 | 예시 |
 |------|----------|------|
-| `ValueError` | `[오류] {메시지}` | `[오류] 금액은 양수여야 합니다.` |
-| `FileNotFoundError` | `[오류] 파일을 찾을 수 없습니다: {경로}` | `[오류] 파일을 찾을 수 없습니다: data/tx.csv` |
-| `KeyError` | `[오류] 필수 데이터가 없습니다: {키}` | `[오류] 필수 데이터가 없습니다: 'category'` |
-| `Exception` (그 외) | `[오류] 예기치 않은 오류가 발생했습니다: {메시지}` | 모든 미예상 오류 |
+| `ValueError` | `[오류] {메시지}` + `[힌트] {자동 매칭}` | `[오류] 미래 날짜는 입력할 수 없습니다` → `[힌트] 오늘 또는 과거 날짜를 입력하세요.` |
+| `ValueError` | `[오류] {메시지}` + `[힌트] {자동 매칭}` | `[오류] 금액은 양수여야 합니다.` → `[힌트] 금액은 1 이상의 정수로 입력하세요.` |
+| `FileNotFoundError` | `[오류] 파일을 찾을 수 없습니다: {경로}` | 고정 힌트: 파일 경로 확인 |
+| `KeyError` | `[오류] 필수 데이터가 없습니다: {키}` | 고정 힌트: CSV 헤더 확인 |
+| `Exception` (그 외) | `[오류] 예기치 않은 오류가 발생했습니다: {메시지}` | 힌트 없음 |
 
 #### 데코레이터 ② `@measure_time` — 실행 시간 측정
 
@@ -697,7 +725,16 @@ class BudgetService:
         memo: Optional[str] = None,
         tags: Optional[str] = None,
     ) -> Optional[str]:  # 반환 타입: 거래 ID 또는 None
-        """거래 추가"""
+        """거래 추가 — 날짜 형식 + 미래 날짜 + 타입 + 카테고리 + 잔액 검증"""
+        # 1단계: 날짜 형식 검증 (YYYY-MM-DD)
+        try:
+            input_date = datetime.strptime(date, '%Y-%m-%d').date()
+        except ValueError:
+            raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
+        # 2단계: 미래 날짜 차단 (오늘까지만 허용)
+        if input_date > datetime.now().date():
+            raise ValueError(f"미래 날짜는 입력할 수 없습니다: {date} (오늘: {datetime.now().strftime('%Y-%m-%d')})")
+        # 3단계: 타입/카테고리/금액/잔액 검증 → 거래 저장
         ...
         return tx_id
 
@@ -1067,6 +1104,7 @@ After (순차 yield 경로 추가):
 ```python
 # decorators.py — 키워드 → 힌트 매핑 테이블
 HINT_MAP: dict[str, str] = {
+    '미래 날짜':         '오늘 또는 과거 날짜를 입력하세요.',
     '날짜':              '예: 2024-01-15 (YYYY-MM-DD 형식)',
     '타입':              "약자 입력 가능: i(income), e(expense)",
     '카테고리':          'category list로 등록된 카테고리를 확인하세요.',
@@ -1076,6 +1114,11 @@ HINT_MAP: dict[str, str] = {
     '월 형식':           '예: 2024-01 (YYYY-MM 형식)',
 }
 ```
+
+> **주의**: `'미래 날짜'` 키가 `'날짜'` 키보다 **앞에** 위치합니다.
+> `_find_hint()`는 키워드를 순서대로 검사하므로, "미래 날짜는 입력할 수 없습니다" 메시지에서
+> `'미래 날짜'`가 먼저 매칭되어 올바른 힌트("오늘 또는 과거 날짜를 입력하세요.")를 출력합니다.
+> 만약 순서가 반대라면 `'날짜'`가 먼저 매칭되어 "예: 2024-01-15 (YYYY-MM-DD 형식)" 힌트가 나옵니다.
 
 #### 오류 종류별 힌트 출력
 
@@ -1089,6 +1132,9 @@ HINT_MAP: dict[str, str] = {
 ### 실제 출력 예시
 
 ```
+[오류] 미래 날짜는 입력할 수 없습니다: 2027-01-10 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+
 [오류] 날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).
 [힌트] 예: 2024-01-15 (YYYY-MM-DD 형식)
 
@@ -1285,6 +1331,179 @@ def import_transactions(self, input_path: str) -> Tuple[int, int, List[Dict[str,
 - expense 거래 추가 시 현재 잔액 초과 불가
 - 거부 메시지: `[오류] 잔액이 부족합니다. 현재 잔액: XXX원, 부족액: YYY원`
 
+### 🚫 미래 날짜 차단 (Future Date Blocking)
+
+**목표**: 아직 오지 않은 날짜의 거래 입력을 방지하여 데이터 정합성 보장
+
+#### 차단 원칙
+
+오늘 날짜(`datetime.now().date()`)를 기준으로, 오늘을 **포함**하여 과거 날짜만 허용합니다.
+내일 이후의 모든 날짜는 거부됩니다.
+
+```
+허용: 2026-12-25 (오늘), 2026-12-24 (어제), 2020-01-01 (과거)
+거부: 2026-12-26 (내일), 2027-01-10 (미래)
+```
+
+#### 2중 방어 구조
+
+미래 날짜 차단은 **2개 계층**에서 독립적으로 수행합니다:
+
+```
+사용자 입력
+    │
+    ▼
+┌─ 1차 방어: CLI 대화형 입력 (base_command.py:_input_date) ─────┐
+│  년(YYYY) → 월(MM) → 일(DD) 입력 후                           │
+│  input_date > today → [오류] 메시지 출력 → while 루프로 재입력  │
+│  (사용자에게 즉각 피드백, 다시 날짜를 입력받음)                  │
+└────────────────────────────────────────────────────────────────┘
+    │
+    ▼  (대화형을 거치지 않는 일체형 모드도 존재)
+┌─ 2차 방어: Service 계층 (service.py:add_transaction/update_transaction) ─┐
+│  input_date > today → raise ValueError("미래 날짜는 입력할 수 없습니다")   │
+│  (@handle_exceptions 데코레이터가 사용자 친화적 메시지로 변환)              │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+#### 1차 방어: CLI 대화형 입력 (`base_command.py:_input_date()`)
+
+```python
+# cli/commands/base_command.py — _input_date() (line 74-140)
+def _input_date(self, prompt: str, required: bool = True) -> Optional[str]:
+    """날짜 입력 (년/월/일 단계별 입력, '-' 자동 생성, 미래 날짜 차단)"""
+    import calendar
+    from datetime import date as date_cls, datetime as dt_cls
+    print(prompt.rstrip())
+    while True:                            # ← 미래 날짜 시 while 루프 처음으로 복귀
+        # 년도 입력 (4자리 숫자 검증)
+        year = input("  년(YYYY): ").strip()
+        if not year.isdigit() or len(year) != 4:
+            print("[오류] 년도는 4자리 숫자여야 합니다. (예: 2026)")
+            continue
+
+        # 월 입력 (1~12 범위 검증)
+        month = input(f"  월(MM)  [{year}-]: ").strip()
+        # ... (범위 검증 생략)
+
+        # 일 입력 (해당 월의 최대 일수 검증)
+        max_day = calendar.monthrange(int(year), int(month))[1]
+        day = input(f"  일(DD)  [{year}-{month}-]: ").strip()
+        # ... (범위 검증 생략)
+
+        date_str = f"{year}-{month}-{day}"
+
+        # ⭐ 미래 날짜 차단 — 오늘 이후면 에러 메시지 출력 후 while 루프 처음으로
+        today = dt_cls.now().date()
+        input_date = date_cls(int(year), int(month), int(day))
+        if input_date > today:
+            print(f"[오류] 미래 날짜는 입력할 수 없습니다: {date_str} (오늘: {today.strftime('%Y-%m-%d')})")
+            print("[힌트] 오늘 또는 과거 날짜를 입력하세요.")
+            continue                       # ← while True 처음으로 → 년도부터 다시 입력
+
+        print(f"  → {date_str}")
+        return date_str                    # ← 미래가 아닌 경우에만 반환
+```
+
+**동작 과정**:
+```
+입력: 2027-01-10
+     │
+     ▼
+input_date = date(2027, 1, 10)
+today      = date(2026, 12, 25)
+     │
+     ▼
+2027-01-10 > 2026-12-25? → YES
+     │
+     ▼
+[오류] 미래 날짜는 입력할 수 없습니다: 2027-01-10 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+     │
+     ▼
+continue → while True 처음으로 복귀 → 년도부터 다시 입력
+```
+
+#### 2차 방어: Service 계층 (`service.py:add_transaction()`)
+
+```python
+# service.py — add_transaction() (line 55-96)
+def add_transaction(self, date: str, type_: str, category: str,
+                    amount: int, memo=None, tags=None) -> Optional[str]:
+    """거래 추가 — 모든 입력 경로에서 호출되는 중앙 검증 지점"""
+
+    # 1단계: 날짜 형식 검증 (YYYY-MM-DD)
+    try:
+        input_date = datetime.strptime(date, '%Y-%m-%d').date()
+    except ValueError:
+        raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
+
+    # 2단계: ⭐ 미래 날짜 차단
+    if input_date > datetime.now().date():
+        raise ValueError(
+            f"미래 날짜는 입력할 수 없습니다: {date} "
+            f"(오늘: {datetime.now().strftime('%Y-%m-%d')})"
+        )
+
+    # 3단계: 타입/카테고리/금액/잔액 검증
+    # ... (기존 검증 로직)
+```
+
+```python
+# service.py — update_transaction() (line 125-162)
+def update_transaction(self, tx_id: str, date=None, ...) -> bool:
+    """거래 수정 — 날짜 변경 시에도 미래 날짜 차단"""
+    if date:
+        try:
+            input_date = datetime.strptime(date, '%Y-%m-%d').date()
+        except ValueError:
+            raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).")
+        # ⭐ 수정 시에도 미래 날짜 차단
+        if input_date > datetime.now().date():
+            raise ValueError(
+                f"미래 날짜는 입력할 수 없습니다: {date} "
+                f"(오늘: {datetime.now().strftime('%Y-%m-%d')})"
+            )
+        tx.date = date
+```
+
+#### 적용 범위 (모든 날짜 입력 경로)
+
+| 입력 경로 | 차단 위치 | 차단 방식 |
+|-----------|----------|-----------|
+| `add` 대화형 (번호 선택 메뉴) | `_input_date()` + `service.add_transaction()` | 즉시 재입력 + ValueError |
+| `add` 일체형 (`-date 2027-01-10`) | `service.add_transaction()` | ValueError → `[오류]` + `[힌트]` |
+| `update` 대화형 (날짜 변경) | `_input_date()` + `service.update_transaction()` | 즉시 재입력 + ValueError |
+| `update` 일체형 (`-date 2027-01-10`) | `service.update_transaction()` | ValueError → `[오류]` + `[힌트]` |
+| `import` CSV 가져오기 | `service._validate_date()` | `False` 반환 → 행 스킵 |
+
+#### 실행 결과 (실제 캡처)
+
+```
+# 일체형 모드 — 미래 날짜 차단
+$ python -m budget_app add -date 2027-01-10 -type income -category salary -amount 100000
+[오류] 미래 날짜는 입력할 수 없습니다: 2027-01-10 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+
+# 내일도 차단
+$ python -m budget_app add -date 2026-12-26 -type expense -category food -amount 5000
+[오류] 미래 날짜는 입력할 수 없습니다: 2026-12-26 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+
+# 오늘은 허용
+$ python -m budget_app add -date 2026-12-25 -type income -category salary -amount 100000
+[저장 완료] id=TX-000001
+
+# 과거도 허용
+$ python -m budget_app add -date 2026-12-24 -type expense -category food -amount 10000
+[저장 완료] id=TX-000002
+
+# update에서도 미래 날짜 차단
+$ python -m budget_app update -id TX-000001 -date 2027-06-01
+[오류] 미래 날짜는 입력할 수 없습니다: 2027-06-01 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+```
+
 ---
 
 ## 📚 개발 환경
@@ -1344,6 +1563,7 @@ python -m budget_app -data-dir /path/to/custom/data list
 | **데코레이터** | 예외 처리 / 로그 / 시간 측정 (3개) |
 | **멀티스레딩** | `threading` + `queue.Queue` (하이브리드 모드) |
 | **오류 처리** | `[오류]` + `[힌트]` 메시지, 스택트레이스 금지 |
+| **날짜 검증** | 형식(YYYY-MM-DD) + 미래 날짜 차단 (오늘까지만 허용) |
 | **종료 코드** | 정상: 0, 오류: 1 |
 | **Python** | 3.10+ (표준 라이브러리만 사용) |
 
@@ -1364,6 +1584,7 @@ python -m budget_app -data-dir /path/to/custom/data list
 - **하이브리드 모드**: GUI + CLI 양방향 동기화
 - **SQLite + CSV 듀얼 저장**: 주 저장소(SQLite) + 백업(CSV)
 - **10가지 필수 기능**: add, list, search, summary, budget, category, update, delete, import, export
+- **미래 날짜 차단**: 오늘 이후 날짜 입력을 Service 계층 + CLI 대화형 입력 양쪽에서 거부
 - **제너레이터 스트리밍**: 대용량 파일도 메모리 효율적으로 처리
 - **데코레이터 분리**: 예외처리, 로그, 시간측정 공통화
 - **100% 타입 힌트**: 모든 함수와 메서드에 타입 명시
@@ -1385,13 +1606,13 @@ python -m budget_app -data-dir /path/to/custom/data list
 
 | # | 기능명 | 설명 | 입력 | 출력 | 코드 위치 |
 |---|--------|------|------|------|----------|
-| **1** | **add** | 대화형 단계별 입력으로 새 거래 추가 | 날짜(년/월/일), 타입, 카테고리, 금액, 메모, 태그 | 거래 ID (`TX-000001`) + 예산 경고 | `cli/commands/add_command.py:AddCommand.execute()` |
+| **1** | **add** | 대화형 단계별 입력으로 새 거래 추가 (미래 날짜 차단) | 날짜(년/월/일), 타입, 카테고리, 금액, 메모, 태그 | 거래 ID (`TX-000001`) + 예산 경고 | `cli/commands/add_command.py:AddCommand.execute()` |
 | **2** | **list** | 모든 거래를 최신순으로 조회 | `-limit N` (기본: 10) | 거래 테이블 (ID, 날짜, 타입, 카테고리, 금액) | `cli/commands/list_command.py:ListCommand.execute()` |
 | **3** | **search** | 다양한 조건으로 거래 필터링 | `-from DATE`, `-to DATE`, `-category`, `-type`, `-q`, `-tag` | 조건 맞는 거래 목록 (최신순) | `cli/commands/search_command.py:SearchCommand.execute()` |
 | **4** | **summary** | 월별 수입/지출/잔액 및 카테고리 TOP N | `-month YYYY-MM` (필수), `-top N` (기본: 5) | 총수입/총지출/잔액 + 카테고리별 지출 TOP N | `cli/commands/summary_command.py:SummaryCommand.execute()` |
 | **5** | **budget** | 월별 예산 설정 및 조회 | `budget set -month YYYY-MM -amount 금액` | 저장 완료 메시지 | `cli/commands/budget_command.py:BudgetCommand.execute()` |
 | **6** | **category** | 카테고리 추가/조회/삭제 | `category add/list/remove` | 카테고리 목록 또는 성공 메시지 | `cli/commands/category_command.py:CategoryCommand.execute()` |
-| **7** | **update** | ID 기반 거래 필드 수정 | `-id TX-ID -field value` (옵션) | 수정 완료/실패 메시지 | `cli/commands/update_command.py:UpdateCommand.execute()` |
+| **7** | **update** | ID 기반 거래 필드 수정 (미래 날짜 차단) | `-id TX-ID -field value` (옵션) | 수정 완료/실패 메시지 | `cli/commands/update_command.py:UpdateCommand.execute()` |
 | **8** | **delete** | ID 기반 거래 삭제 | `-id TX-ID` (필수) | 삭제 완료/실패 메시지 | `cli/commands/delete_command.py:DeleteCommand.execute()` |
 | **9** | **import** | CSV 파일에서 거래 대량 가져오기 | `-from CSV_파일` (필수) | 처리 건수 (`imported=10, skipped=2`) | `cli/commands/import_command.py:ImportCommand.execute()` |
 | **10** | **export** | 거래를 CSV 파일로 저장 | `-out CSV_파일 -month YYYY-MM` 또는 `-from DATE -to DATE` | 내보내기 완료 + 건수 | `cli/commands/export_command.py:ExportCommand.execute()` |
@@ -1582,6 +1803,14 @@ $ python -m budget_app export -out output.csv -month 2026-12
 #### 오류 발생 시 — `[오류]` + `[힌트]` 출력 (실제 캡처)
 
 ```
+$ python -m budget_app add -date 2027-01-10 -type income -category salary -amount 100000
+[오류] 미래 날짜는 입력할 수 없습니다: 2027-01-10 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+
+$ python -m budget_app add -date 2026-12-26 -type expense -category food -amount 5000
+[오류] 미래 날짜는 입력할 수 없습니다: 2026-12-26 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+
 $ python -m budget_app add -date 2026-13-01 -type income -category salary -amount 100000
 [오류] 날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).
 [힌트] 예: 2024-01-15 (YYYY-MM-DD 형식)
@@ -2089,96 +2318,68 @@ SearchCommand.execute(category='food', from_date='2026-12-01')
 
 **기능**: 대화형 입력으로 새 거래 추가
 - 날짜: 연(YYYY), 월(MM), 일(DD) 각각 입력 (단계별 검증)
+- **미래 날짜 차단**: 오늘 이후 날짜는 입력 불가 (`_input_date()`에서 즉시 거부 → 재입력)
 - 타입: income/expense (약자 i/e 지원)
 - 카테고리: 등록된 카테고리 선택 (약자 지원)
 - 금액: 양수 (잔액 검증)
 - 메모/태그: 선택사항
 - 확인 단계: y(저장)/n(취소)/e(수정)
 - **출력**: 거래 ID + 예산 초과 경고 (if any)
-- **검증**: 잔액 부족 시 거래 거부
+- **검증**: 미래 날짜 차단 + 잔액 부족 시 거래 거부
 
 **실제 코드 구현** (`cli/commands/add_command.py:AddCommand.execute()`):
+
+AddCommand는 **2가지 실행 경로**를 가집니다:
+- **일체형 모드**: 모든 인자가 CLI에서 제공되면 대화 없이 바로 저장
+- **대화형 모드**: 인자가 부족하면 단계별로 사용자에게 질문
+
 ```python
 class AddCommand(BaseCommand):
     """거래 추가 (대화형, 단계별 검증)"""
 
     @handle_exceptions
     def execute(self, **kwargs) -> int:
-        """대화형 입력으로 거래 추가"""
+        """거래 추가 (일체형 CLI 인자 또는 대화형 입력)"""
+        # ===== 일체형 모드: 필수 인자가 모두 있으면 대화 없이 바로 저장 =====
+        date = kwargs.get('date')
+        type_ = kwargs.get('type')
+        category = kwargs.get('category')
+        amount_str = kwargs.get('amount')
+        memo = kwargs.get('memo')
+        tags = kwargs.get('tags')
+
+        if date and type_ and category and amount_str:
+            # 타입/카테고리 약자 변환 후 Service에 저장 요청
+            # → Service.add_transaction()에서 미래 날짜 차단 + 모든 검증 수행
+            tx_id = self.service.add_transaction(date, type_, category, int(amount_str), memo, tags)
+            if tx_id:
+                print(f"[저장 완료] id={tx_id}")
+                return 0
+            return 1
+
+        # ===== 대화형 모드: 인자가 부족하면 단계별 입력 =====
         try:
             print("\n=== 거래 추가 ===")
 
-            # ===== STEP 1: 날짜 입력 (년/월/일 각각, 반복하면서 검증) =====
-            year = None
-            while not year:
-                year_input = input("연(YYYY): ").strip()
-                if year_input.isdigit() and len(year_input) == 4:
-                    year = year_input
-                else:
-                    print("[오류] 연은 4자리 숫자여야 합니다.")
+            # STEP 1: 날짜 입력 — BaseCommand._input_date() 사용
+            # _input_date()는 년(YYYY) → 월(MM) → 일(DD)을 단계별로 입력받고
+            # 각 단계에서 형식 검증 + 범위 검증 + ⭐미래 날짜 차단을 수행합니다
+            date = self._input_date("날짜 (YYYY-MM-DD): ", required=True)
 
-            month = None
-            while not month:
-                month_input = input("월(MM): ").strip()
-                if month_input.isdigit() and len(month_input) == 2:
-                    month = month_input
-                else:
-                    print("[오류] 월은 2자리 숫자여야 합니다.")
+            # STEP 2: 타입 입력 — BaseCommand._input_type() 사용
+            type_ = self._input_type("타입 income(i)/expense(e): ", required=True)
 
-            day = None
-            while not day:
-                day_input = input("일(DD): ").strip()
-                if day_input.isdigit() and len(day_input) == 2:
-                    day = day_input
-                else:
-                    print("[오류] 일은 2자리 숫자여야 합니다.")
+            # STEP 3: 카테고리 입력 — BaseCommand._input_category() 사용
+            category = self._input_category("카테고리 (약자로 입력): ", type_filter=type_, required=True)
 
-            date = f"{year}-{month}-{day}"
+            # STEP 4: 금액 입력 — BaseCommand._input_int() 사용
+            amount = self._input_int("금액 (양수): ", positive=True, required=True)
 
-            # ===== STEP 2: 타입 입력 (반복하면서 검증) =====
-            type_ = None
-            while not type_:
-                type_input = input("타입(income(i)/expense(e)): ").strip().lower()
-                if type_input in self.TYPE_ABBR_MAP:
-                    type_input = self.TYPE_ABBR_MAP[type_input]
-                if type_input in ['income', 'expense']:
-                    type_ = type_input
-                else:
-                    print("[오류] 타입은 'income'(i) 또는 'expense'(e)여야 합니다.")
-
-            # ===== STEP 3: 카테고리 입력 (반복하면서 검증) =====
-            categories = self.service.get_categories(type_=type_)
-            abbr_map = self._get_category_abbr_map()
-
-            print(f"등록된 카테고리: {self._format_categories_with_abbr(categories)}")
-            category = None
-            while not category:
-                category_input = input("카테고리 (약자로 입력): ").strip().lower()
-                if category_input in abbr_map:
-                    category_input = abbr_map[category_input]
-                if self.service.repo.category_exists(category_input):
-                    category = category_input
-                else:
-                    print(f"[오류] 등록되지 않은 카테고리입니다: {category_input}")
-
-            # ===== STEP 4: 금액 입력 (반복하면서 검증) =====
-            amount = None
-            while not amount:
-                try:
-                    amount_input = input("금액(양수): ").strip()
-                    amount_val = int(amount_input)
-                    if amount_val <= 0:
-                        print("[오류] 금액은 양수여야 합니다.")
-                    else:
-                        amount = amount_val
-                except ValueError:
-                    print("[오류] 금액은 숫자여야 합니다.")
-
-            # ===== STEP 5: 메모와 태그 입력 (선택사항) =====
+            # STEP 5: 메모와 태그 (선택사항)
             memo = input("메모(선택, 엔터 스킵): ").strip() or None
             tags = input("태그(쉼표로 구분, 엔터 스킵): ").strip() or None
 
-            # ===== STEP 6: 입력 내용 확인 =====
+            # STEP 6: 입력 내용 확인 (y:저장/n:취소/e:수정)
             while True:
                 print("\n=== 입력 내용 확인 ===")
                 print(f"날짜: {date}")
@@ -2188,48 +2389,50 @@ class AddCommand(BaseCommand):
                 print(f"메모: {memo or '(없음)'}")
                 print(f"태그: {tags or '(없음)'}")
 
-                # ===== STEP 7: 사용자 확인 =====
                 confirm = input("\n저장하시겠습니까? (y:저장/n:취소/e:수정): ").strip().lower()
                 if confirm in ['y', 'yes']:
                     tx_id = self.service.add_transaction(date, type_, category, amount, memo, tags)
                     if tx_id:
                         print(f"[저장 완료] id={tx_id}")
-                        warning = self.service.check_budget_warning(date)
-                        if warning:
-                            print(warning)
+                        if type_ == 'expense':
+                            warning = self.service.check_budget_warning(date)
+                            if warning:
+                                print(warning)
                         return 0
-                    else:
-                        return 1
                 elif confirm in ['n', 'no']:
                     print("[취소] 거래 추가가 취소되었습니다.")
                     return 0
                 elif confirm in ['e', 'edit']:
-                    # 수정할 필드 선택 (1-6번 중 하나)
-                    # ... (필드 재입력 로직)
-                else:
-                    print("[오류] y, n, 또는 e를 입력하세요.")
-
+                    # 수정할 필드 선택 (1-6번) → 해당 필드만 재입력
+                    ...
         except Exception as e:
             print(f"[오류] {str(e)}")
             return 1
 ```
 
+> **핵심**: 대화형 모드에서는 `_input_date()`가 **입력 시점에** 미래 날짜를 차단하고,
+> 일체형 모드에서는 `service.add_transaction()`이 **저장 시점에** 미래 날짜를 차단합니다.
+> 두 경로 모두에서 미래 날짜가 거부되므로, 어떤 방식으로 실행해도 미래 날짜 입력이 불가능합니다.
+
 **실행 흐름 (사용 예시)**:
 ```bash
+# === 대화형 모드 ===
 $ python -m budget_app add
 === 거래 추가 ===
-연(YYYY): 2024
-월(MM): 01
-일(DD): 15
-타입(income(i)/expense(e)): e
-등록된 카테고리: food(fo), transport(tr), rent(re), ...
+날짜 (YYYY-MM-DD):
+  년(YYYY): 2026
+  월(MM)  [2026-]: 12
+  일(DD)  [2026-12-]: 25
+  → 2026-12-25
+타입 income(i)/expense(e): e
+  등록된 카테고리: food(fo), transport(tr), rent(re), ...
 카테고리 (약자로 입력): fo
-금액(양수): 15000
+금액 (양수): 15000
 메모(선택, 엔터 스킵): 점심
 태그(쉼표로 구분, 엔터 스킵): meal
 
 === 입력 내용 확인 ===
-날짜: 2024-01-15
+날짜: 2026-12-25
 타입: expense
 카테고리: food
 금액: 15,000원
@@ -2240,14 +2443,43 @@ $ python -m budget_app add
 [저장 완료] id=TX-000001
 ```
 
-**검증 처리**:
-- ✅ 연: 4자리 숫자 (0000-9999)
-- ✅ 월: 2자리 숫자 (01-12) → Service에서 추가 검증
-- ✅ 일: 2자리 숫자 (01-31) → Service에서 추가 검증
-- ✅ 타입: income/expense (약자 i/e)
-- ✅ 카테고리: 등록된 카테고리만 (약자 지원)
-- ✅ 금액: 양수 + 잔액 검증 (expense인 경우)
-- ✅ 메모/태그: 선택사항
+```bash
+# === 미래 날짜 입력 시도 (대화형 모드) ===
+$ python -m budget_app add
+=== 거래 추가 ===
+날짜 (YYYY-MM-DD):
+  년(YYYY): 2027
+  월(MM)  [2027-]: 01
+  일(DD)  [2027-01-]: 10
+[오류] 미래 날짜는 입력할 수 없습니다: 2027-01-10 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+  년(YYYY):                  ← 다시 입력 요청 (반복)
+```
+
+```bash
+# === 일체형 모드 ===
+$ python -m budget_app add -date 2026-12-25 -type income -category salary -amount 3500000
+[저장 완료] id=TX-000002
+
+# === 미래 날짜 입력 시도 (일체형 모드) ===
+$ python -m budget_app add -date 2027-01-10 -type income -category salary -amount 100000
+[오류] 미래 날짜는 입력할 수 없습니다: 2027-01-10 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
+```
+
+**검증 처리 (2중 방어)**:
+
+| 검증 항목 | CLI 대화형 (`_input_date`) | Service 계층 (`add_transaction`) | 검증 시점 |
+|-----------|--------------------------|--------------------------------|-----------|
+| ✅ 연: 4자리 숫자 | `year.isdigit() and len(year) == 4` | `datetime.strptime()` | 입력 시 |
+| ✅ 월: 1~12 범위 | `1 <= month_num <= 12` | `datetime.strptime()` | 입력 시 |
+| ✅ 일: 해당 월의 유효 범위 | `calendar.monthrange()` | `datetime.strptime()` | 입력 시 |
+| ✅ **미래 날짜 차단** | **`input_date > today → 재입력`** | **`input_date > today → ValueError`** | **입력 시 + 저장 시** |
+| ✅ 타입 | `_input_type()` | `type_ not in ['income','expense']` | 입력 시 + 저장 시 |
+| ✅ 카테고리 | `_input_category()` | `repo.category_exists()` | 입력 시 + 저장 시 |
+| ✅ 금액 | `_input_int(positive=True)` | `amount <= 0` | 입력 시 + 저장 시 |
+| ✅ 잔액 초과 | — | `current_balance < amount` | 저장 시 |
+| ✅ 메모/태그 | 선택사항 (엔터 스킵) | 선택사항 | — |
 
 ---
 
@@ -2689,6 +2921,7 @@ $ python -m budget_app category remove
 - 필수 옵션: `-id TX-ID`
 - 선택 옵션: `-date`, `-type`, `-category`, `-amount`, `-memo`, `-tags`
 - **약자 변환**: 카테고리/타입 약자 자동 변환
+- **미래 날짜 차단**: 날짜 수정 시에도 미래 날짜 입력 불가 (Service 계층에서 검증)
 - **출력**: 수정 완료/실패 메시지
 
 **실제 코드 구현** (`cli/commands/update_command.py:UpdateCommand.execute()`):
@@ -2757,6 +2990,11 @@ $ python -m budget_app update -id TX-000001 -amount 20000 -memo "택시 운임" 
 # 3. 없는 ID
 $ python -m budget_app update -id TX-999999 -amount 100
 [오류] 거래를 찾을 수 없습니다: TX-999999
+
+# 4. 미래 날짜로 수정 시도 → 차단
+$ python -m budget_app update -id TX-000001 -date 2027-06-01
+[오류] 미래 날짜는 입력할 수 없습니다: 2027-06-01 (오늘: 2026-12-25)
+[힌트] 오늘 또는 과거 날짜를 입력하세요.
 ```
 
 ---
@@ -2977,7 +3215,7 @@ TX-000003,2024-01-10,expense,transport,20000,택시,
 **규칙**:
 - 인코딩: UTF-8
 - 헤더: 반드시 포함
-- 날짜: YYYY-MM-DD 형식
+- 날짜: YYYY-MM-DD 형식 (미래 날짜 불가 — 오늘까지만 허용)
 - 타입: 'income' 또는 'expense'
 - 카테고리: 등록된 카테고리만 사용
 - 금액: 양수 (정수)
